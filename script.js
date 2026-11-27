@@ -1,0 +1,2423 @@
+function switchTab(viewId, clickedBtn) {
+    document.querySelectorAll('.view').forEach(section => {
+        section.classList.remove('active');
+    });
+    document.getElementById(viewId).classList.add('active');
+
+    document.querySelectorAll('.nav-btn').forEach(btn => {
+        btn.classList.remove('active');
+    });
+    document.getElementById(viewId).classList.add('active');
+    clickedBtn.classList.add('active');
+}   
+// --- Custom Table Dropdown Logic ---
+function toggleTableDropdown() {
+    document.getElementById('table-options').classList.toggle('show');
+    document.getElementById('table-arrow').classList.toggle('rotate');
+}
+
+function selectTable(tableName, element) {
+    document.getElementById('selected-table-text').innerHTML = `<i class="fa-solid fa-chair"></i> ${tableName}`;
+    document.getElementById('table-select').value = tableName;
+
+    document.querySelectorAll('.custom-option').forEach(opt => opt.classList.remove('active'));
+    element.classList.add('active');
+
+    toggleTableDropdown();
+}
+
+window.addEventListener('click', function(e) {
+    if (!e.target.closest('.custom-select-wrapper')) {
+        const dropdown = document.getElementById('table-options');
+        const arrow = document.getElementById('table-arrow');
+        if (dropdown && dropdown.classList.contains('show')) {
+            dropdown.classList.remove('show');
+            arrow.classList.remove('rotate');
+        }
+    }
+});
+
+const menuItems = [
+    { id: 1, name: "Classic Cold Coffee", category: "Coffee & Shakes", price: 110, desc: "Rich espresso blended with chilled milk", icon: "fa-mug-saucer" },
+    { id: 2, name: "Hazelnut Frappe", category: "Coffee & Shakes", price: 140, desc: "Creamy roasted hazelnut shake", icon: "fa-blender" },
+    { id: 3, name: "Veg Grilled Sandwich", category: "Sandwiches & Fries", price: 120, desc: "Freshly prepared with cheese & veggies", icon: "fa-bread-slice" },
+    { id: 4, name: "Peri Peri French Fries", category: "Sandwiches & Fries", price: 95, desc: "Crispy golden fries with spicy seasoning", icon: "fa-utensils" },
+    { id: 5, name: "Margherita Cheese Pizza", category: "Pizza", price: 180, desc: "Classic mozzarella & basil thin crust", icon: "fa-pizza-slice" },
+    { id: 6, name: "Farmhouse Veggie Pizza", category: "Pizza", price: 220, desc: "Loaded with bell peppers, olives & corn", icon: "fa-pizza-slice" },
+    { id: 7, name: "Classic Eggless Tiramisu", category: "Desserts", price: 150, desc: "Coffee-soaked layers with mascarpone cream", icon: "fa-cake-candles" },
+];
+
+let cart = {};
+let currentCategory = 'All';
+
+function renderMenu(selectedCategory = currentCategory) {
+    currentCategory = selectedCategory;
+    const grid = document.getElementById('menu-grid');
+    if (!grid) return;
+
+    const filtered = selectedCategory === 'All' 
+        ? menuItems 
+        : menuItems.filter(item => item.category === selectedCategory);
+
+    grid.innerHTML = filtered.map(item => {
+        const qty = cart[item.id] || 0;
+        const actionHTML = qty === 0 
+            ? `<button class="add-btn" onclick="addToCart(${item.id})">+ ADD</button>`
+            : `<div class="qty-control">
+                   <button class="qty-btn" onclick="updateQty(${item.id}, -1)">-</button>
+                   <span class="qty-count">${qty}</span>
+                   <button class="qty-btn" onclick="updateQty(${item.id}, 1)">+</button>
+               </div>`;
+
+        return `
+        <div class="menu-card">
+            <div class="card-top">
+                <div class="item-icon-box">
+                    <i class="fa-solid ${item.icon}"></i>
+                </div>
+                <div class="item-details">
+                    <div class="item-cat-row">
+                        <span class="veg-badge"></span>
+                        <span>${item.category}</span>
+                    </div>
+                    <div class="item-title">${item.name}</div>
+                    <div class="item-price-row">
+                        <span class="item-price">₹${item.price}</span>
+                        <span class="item-status">Available</span>
+                    </div>
+                </div>
+            </div>
+            <div class="card-bottom">
+                <span class="item-desc">${item.desc}</span>
+                ${actionHTML}
+            </div>
+        </div>
+        `;
+    }).join('');
+}
+
+function filterItems(arg1, arg2) {
+    let category = 'All';
+    let clickedBtn = null;
+
+    if (typeof arg1 === 'string') {
+        category = arg1;
+        clickedBtn = arg2 || null;
+    } else if (arg1 instanceof HTMLElement) {
+        clickedBtn = arg1.closest('.cat-btn') || arg1;
+        category = clickedBtn.textContent.trim();
+    }
+
+    document.querySelectorAll('.cat-btn').forEach(btn => {
+        btn.classList.remove('active');
+        if (!clickedBtn && btn.textContent.trim() === category) {
+            clickedBtn = btn;
+        }
+    });
+
+    if (clickedBtn) {
+        clickedBtn.classList.add('active');
+    }
+
+    renderMenu(category);
+}
+
+function addToCart(id) {
+    cart[id] = 1;
+    renderMenu();
+    updateFloatingCart();
+}
+
+function updateQty(id, change) {
+    if (!cart[id]) return;
+    cart[id] += change;
+    if (cart[id] <= 0) {
+        delete cart[id];
+    }
+    renderMenu();
+    updateFloatingCart();
+}
+
+function updateFloatingCart() {
+    const bar = document.getElementById('floating-cart-bar');
+    const countEl = document.getElementById('cart-bar-count');
+    const totalEl = document.getElementById('cart-bar-total');
+
+    let totalItems = 0;
+    let totalPrice = 0;
+
+    for (const [id, qty] of Object.entries(cart)) {
+        const item = menuItems.find(m => m.id == id);
+        if (item) {
+            totalItems += qty;
+            totalPrice += item.price * qty;
+        }
+    }
+
+    if (totalItems > 0) {
+        countEl.textContent = `${totalItems} ${totalItems === 1 ? 'Item' : 'Items'} Added`;
+        totalEl.textContent = `₹${totalPrice}`;
+        bar.classList.add('show');
+    } else {
+        bar.classList.remove('show');
+    }
+}
+
+// --- Cart Modal & Order Placement (Final Fix) ---
+var orders = orders || [];
+var orderCounter = orderCounter || 1;
+
+window.renderCartItems = function() {
+    const bodyEl = document.getElementById('cart-modal-body');
+    let listEl = document.getElementById('cart-items-list');
+
+    if (!listEl && bodyEl) {
+        listEl = document.createElement('div');
+        listEl.id = 'cart-items-list';
+        listEl.className = 'cart-items-list';
+        bodyEl.insertBefore(listEl, bodyEl.firstChild);
+    }
+
+    let subtotal = 0;
+    let html = '';
+
+    for (const [id, qty] of Object.entries(cart)) {
+        const item = menuItems.find(m => m.id == id);
+        if (item) {
+            const itemTotal = item.price * qty;
+            subtotal += itemTotal;
+            html += `
+                <div class="cart-item-row">
+                    <div class="cart-item-info">
+                        <h4>${item.name}</h4>
+                        <span>₹${item.price} each</span>
+                    </div>
+                    <div class="cart-item-actions">
+                        <div class="qty-control">
+                            <button type="button" class="qty-btn" onclick="changeCartQty(${item.id}, -1)">-</button>
+                            <span class="qty-count">${qty}</span>
+                            <button type="button" class="qty-btn" onclick="changeCartQty(${item.id}, 1)">+</button>
+                        </div>
+                        <span class="cart-item-total">₹${itemTotal}</span>
+                    </div>
+                </div>
+            `;
+        }
+    }
+
+    if (subtotal === 0) {
+        window.closeCartModal();
+        return;
+    }
+
+    const gst = Math.round(subtotal * 0.05);
+    const grandTotal = subtotal + gst;
+
+    if (listEl) listEl.innerHTML = html;
+    if (document.getElementById('bill-subtotal')) document.getElementById('bill-subtotal').textContent = `₹${subtotal}`;
+    if (document.getElementById('bill-gst')) document.getElementById('bill-gst').textContent = `₹${gst}`;
+    if (document.getElementById('bill-grand-total')) document.getElementById('bill-grand-total').textContent = `₹${grandTotal}`;
+    if (document.getElementById('place-order-amount')) document.getElementById('place-order-amount').textContent = `₹${grandTotal}`;
+};
+
+window.openCartModal = function() {
+    const modal = document.getElementById('cart-modal');
+    if (!modal || Object.keys(cart).length === 0) return;
+
+    const tableEl = document.getElementById('table-select');
+    const labelEl = document.getElementById('modal-table-label');
+    if (labelEl) labelEl.textContent = tableEl ? tableEl.value : 'Table 1';
+
+    const bodyEl = document.getElementById('cart-modal-body');
+    const successEl = document.getElementById('order-success-box');
+    if (bodyEl) bodyEl.style.display = 'block';
+    if (successEl) successEl.style.display = 'none';
+
+    window.renderCartItems();
+    modal.classList.add('show');
+    modal.style.display = 'flex';
+};
+
+window.closeCartModal = function() {
+    const modal = document.getElementById('cart-modal');
+    if (modal) {
+        modal.classList.remove('show');
+        modal.style.display = 'none';
+    }
+};
+
+window.closeCartOutside = function(e) {
+    if (e.target && e.target.id === 'cart-modal') {
+        window.closeCartModal();
+    }
+};
+
+window.changeCartQty = function(id, change) {
+    updateQty(id, change);
+    window.renderCartItems();
+};
+
+window.placeOrder = function() {
+    const tableEl = document.getElementById('table-select');
+    const noteEl = document.getElementById('order-note');
+    const table = tableEl ? tableEl.value : 'Table 1';
+    const note = noteEl ? noteEl.value.trim() : '';
+
+    const orderedItems = [];
+    let subtotal = 0;
+
+    for (const [id, qty] of Object.entries(cart)) {
+        const item = menuItems.find(m => m.id == id);
+        if (item) {
+            orderedItems.push({ name: item.name, qty: qty, price: item.price });
+            subtotal += item.price * qty;
+        }
+    }
+
+    const gst = Math.round(subtotal * 0.05);
+    const grandTotal = subtotal + gst;
+    const currentOrderId = orderCounter++;
+
+    orders.unshift({
+        id: currentOrderId,
+        table: table,
+        items: orderedItems,
+        note: note,
+        total: grandTotal,
+        status: 'Pending',
+        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    });
+
+    cart = {};
+    if (noteEl) noteEl.value = '';
+    renderMenu();
+    updateFloatingCart();
+
+    document.getElementById('cart-modal-body').style.display = 'none';
+    document.getElementById('success-order-id').textContent = `Order #${currentOrderId} • ${table} • ₹${grandTotal}`;
+    document.getElementById('order-success-box').style.display = 'flex';
+};
+
+document.addEventListener('click', function(e) {
+    if (
+        e.target.closest('.modal-header button') ||
+        e.target.closest('.close-modal-btn') ||
+        e.target.closest('.done-btn')
+    ) {
+        const modal = document.getElementById('cart-modal');
+        if (modal) {
+            modal.classList.remove('show');
+            modal.style.display = 'none';
+        }
+    }
+});
+// --- Phase 3: Owner Dashboard Logic ---
+var currentOrderFilter = 'All';
+
+window.filterOwnerOrders = function(status, btn) {
+    currentOrderFilter = status;
+    document.querySelectorAll('.dash-filter-btn').forEach(b => b.classList.remove('active'));
+    if (btn) btn.classList.add('active');
+    window.renderOwnerDashboard(status);
+};
+
+window.renderOwnerDashboard = function(filterStatus = currentOrderFilter) {
+    currentOrderFilter = filterStatus;
+    const grid = document.getElementById('owner-orders-grid');
+    if (!grid) return;
+
+    // 1. Live Stats ganatari
+    const totalRevenue = orders.reduce((sum, o) => sum + (Number(o.total) || 0), 0);
+    const activeCount = orders.filter(o => o.status !== 'Completed').length;
+    const completedCount = orders.filter(o => o.status === 'Completed').length;
+
+    const revEl = document.getElementById('stat-revenue') || document.querySelector('.stats-grid .stat-card:first-child h3');
+    if (revEl) revEl.textContent = `₹${totalRevenue}`;
+    if (document.getElementById('stat-active')) document.getElementById('stat-active').textContent = activeCount;
+    if (document.getElementById('stat-completed')) document.getElementById('stat-completed').textContent = completedCount;
+
+    // 2. Filter pramane Orders batavo
+    const filteredOrders = filterStatus === 'All'
+        ? orders
+        : orders.filter(o => o.status === filterStatus);
+
+    if (filteredOrders.length === 0) {
+        grid.innerHTML = `
+            <div class="empty-orders-box">
+                <i class="fa-solid fa-receipt"></i>
+                <h4>No ${filterStatus === 'All' ? '' : filterStatus} Orders Yet</h4>
+                <p>Customer Menu mathi order place karo etle ahi live dekhase.</p>
+            </div>
+        `;
+        return;
+    }
+
+    grid.innerHTML = filteredOrders.map(order => {
+        const itemsHTML = order.items.map(item => `
+            <div class="kot-item-line">
+                <span><strong>${item.qty}x</strong> ${item.name}</span>
+                <span>₹${item.price * item.qty}</span>
+            </div>
+        `).join('');
+
+        const noteHTML = order.note 
+            ? `<div class="kot-note"><i class="fa-regular fa-note-sticky"></i> Note: ${order.note}</div>` 
+            : '';
+
+        let actionBtnHTML = '';
+        if (order.status === 'Pending') {
+            actionBtnHTML = `<button class="status-action-btn btn-accept" onclick="updateOrderStatus(${order.id}, 'Preparing')">Accept & Cook</button>`;
+        } else if (order.status === 'Preparing') {
+            actionBtnHTML = `<button class="status-action-btn btn-ready" onclick="updateOrderStatus(${order.id}, 'Ready')">Mark Ready</button>`;
+        } else if (order.status === 'Ready') {
+            actionBtnHTML = `<button class="status-action-btn btn-complete" onclick="updateOrderStatus(${order.id}, 'Completed')">Complete & Paid</button>`;
+        } else {
+            actionBtnHTML = `<span style="font-size:0.8rem; font-weight:700; color:#16a34a;"><i class="fa-solid fa-check-double"></i> Paid</span>`;
+        }
+
+        return `
+            <div class="order-card">
+                <div>
+                    <div class="order-card-top">
+                        <div>
+                            <div class="order-id-badge">Order #${order.id} • ${order.table}</div>
+                            <div class="order-meta"><i class="fa-regular fa-clock"></i> ${order.time}</div>
+                        </div>
+                        <span class="status-pill ${order.status}">${order.status}</span>
+                    </div>
+                    <div class="kot-items" style="margin-top: 10px;">
+                        ${itemsHTML}
+                    </div>
+                    ${noteHTML ? `<div style="margin-top: 10px;">${noteHTML}</div>` : ''}
+                </div>
+                <div class="order-card-bottom">
+                    <span class="order-total-amt">Total: ₹${order.total}</span>
+                    ${actionBtnHTML}
+                </div>
+            </div>
+        `;
+    }).join('');
+};
+
+window.updateOrderStatus = function(orderId, nextStatus) {
+    const order = orders.find(o => o.id === orderId);
+    if (order) {
+        order.status = nextStatus;
+        window.renderOwnerDashboard();
+    }
+};
+
+window.refreshDashboard = function() {
+    window.renderOwnerDashboard(currentOrderFilter);
+    const btn = document.querySelector('.refresh-dash-btn');
+    if (btn) {
+        btn.style.backgroundColor = '#16a34a';
+        btn.innerHTML = `<i class="fa-solid fa-check"></i> Updated!`;
+        setTimeout(() => {
+            btn.style.backgroundColor = '';
+            btn.innerHTML = `<i class="fa-solid fa-rotate-right"></i> Refresh`;
+        }, 900);
+    }
+};
+
+// Owner Dashboard tab par click thay tyare automatic refresh karo
+document.addEventListener('click', function(e) {
+    const btn = e.target.closest('button');
+    if (btn && btn.textContent.includes('Owner Dashboard')) {
+        window.renderOwnerDashboard();
+    }
+});
+
+window.renderOwnerDashboard();
+
+// --- Phase 4: Inventory Management & Live Stock Sync ---
+menuItems.forEach(item => {
+    if (item.stock === undefined) item.stock = 15;
+});
+
+// Customer Menu ne live stock sathe sync karo
+renderMenu = function(selectedCategory = currentCategory) {
+    currentCategory = selectedCategory;
+    const grid = document.getElementById('menu-grid');
+    if (!grid) return;
+
+    const filtered = (!selectedCategory || selectedCategory.toLowerCase() === 'all')
+        ? menuItems
+        : menuItems.filter(item => item.category.toLowerCase() === selectedCategory.toLowerCase());
+
+    grid.innerHTML = filtered.map(item => {
+        const isOut = item.stock <= 0;
+        const qty = cart[item.id] || 0;
+
+        let actionHTML = '';
+        if (isOut) {
+            actionHTML = `<button class="sold-out-btn" disabled>Sold Out</button>`;
+        } else if (qty === 0) {
+            actionHTML = `<button class="add-btn" onclick="addToCart(${item.id})">+ ADD</button>`;
+        } else {
+            actionHTML = `<div class="qty-control">
+                <button class="qty-btn" onclick="updateQty(${item.id}, -1)">-</button>
+                <span class="qty-count">${qty}</span>
+                <button class="qty-btn" onclick="updateQty(${item.id}, 1)">+</button>
+            </div>`;
+        }
+
+        const statusHTML = isOut
+            ? `<span class="item-status" style="color:#dc2626;">Out of Stock</span>`
+            : `<span class="item-status">Available (${item.stock})</span>`;
+
+        return `
+        <div class="menu-card ${isOut ? 'sold-out' : ''}">
+            <div class="card-top">
+                <div class="item-icon-box">
+                    <i class="fa-solid ${item.icon || 'fa-utensils'}"></i>
+                </div>
+                <div class="item-details">
+                    <div class="item-cat-row">
+                        <span class="veg-badge"></span>
+                        <span>${item.category}</span>
+                    </div>
+                    <div class="item-title">${item.name}</div>
+                    <div class="item-price-row">
+                        <span class="item-price">₹${item.price}</span>
+                        ${statusHTML}
+                    </div>
+                </div>
+            </div>
+            <div class="card-bottom">
+                <span class="item-desc">${item.desc}</span>
+                ${actionHTML}
+            </div>
+        </div>
+        `;
+    }).join('');
+};
+
+// Order place thay tyare stock automatic ochho karo
+const originalPlaceOrder = window.placeOrder;
+window.placeOrder = function() {
+    for (const [id, qty] of Object.entries(cart)) {
+        const item = menuItems.find(m => m.id == id);
+        if (item) {
+            item.stock = Math.max(0, item.stock - qty);
+        }
+    }
+    if (originalPlaceOrder) originalPlaceOrder();
+    window.renderInventory();
+};
+
+window.toggleAddItemForm = function() {
+    const card = document.getElementById('add-item-card');
+    if (card) {
+        card.style.display = card.style.display === 'none' ? 'block' : 'none';
+    }
+};
+
+window.addNewMenuItem = function() {
+    const nameEl = document.getElementById('new-item-name');
+    const catEl = document.getElementById('new-item-cat');
+    const priceEl = document.getElementById('new-item-price');
+    const stockEl = document.getElementById('new-item-stock');
+
+    const name = nameEl.value.trim();
+    const category = catEl.value;
+    const price = Number(priceEl.value);
+    const stock = Number(stockEl.value);
+
+    if (!name || price <= 0) {
+        alert("Item name ane valid price nakho!");
+        return;
+    }
+
+    const iconMap = {
+        "Coffee & Shakes": "fa-mug-saucer",
+        "Sandwiches & Fries": "fa-burger",
+        "Pizza": "fa-pizza-slice",
+        "Desserts": "fa-cake-candles"
+    };
+
+    const newId = menuItems.length > 0 ? Math.max(...menuItems.map(i => i.id)) + 1 : 1;
+    menuItems.push({
+        id: newId,
+        name: name,
+        category: category,
+        price: price,
+        stock: stock >= 0 ? stock : 10,
+        desc: "Freshly added cafe special item",
+        icon: iconMap[category] || "fa-utensils"
+    });
+
+    nameEl.value = '';
+    priceEl.value = '';
+    stockEl.value = '';
+    window.toggleAddItemForm();
+
+    renderMenu(currentCategory);
+    window.renderInventory();
+};
+
+window.adjustItemStock = function(id, change) {
+    const item = menuItems.find(m => m.id === id);
+    if (!item) return;
+    item.stock = Math.max(0, item.stock + change);
+    if (item.stock === 0 && cart[id]) {
+        delete cart[id];
+        updateFloatingCart();
+    }
+    renderMenu(currentCategory);
+    window.renderInventory();
+};
+
+window.toggleStockStatus = function(id) {
+    const item = menuItems.find(m => m.id === id);
+    if (!item) return;
+    item.stock = item.stock > 0 ? 0 : 15;
+    if (item.stock === 0 && cart[id]) {
+        delete cart[id];
+        updateFloatingCart();
+    }
+    renderMenu(currentCategory);
+    window.renderInventory();
+};
+
+window.renderInventory = function() {
+    const tbody = document.getElementById('inventory-table-body');
+    if (!tbody) return;
+
+    const totalItems = menuItems.length;
+    const inStockCount = menuItems.filter(i => i.stock > 5).length;
+    const lowOrOutCount = menuItems.filter(i => i.stock <= 5).length;
+
+    if (document.getElementById('inv-total-items')) document.getElementById('inv-total-items').textContent = totalItems;
+    if (document.getElementById('inv-in-stock')) document.getElementById('inv-in-stock').textContent = inStockCount;
+    if (document.getElementById('inv-low-stock')) document.getElementById('inv-low-stock').textContent = lowOrOutCount;
+
+    tbody.innerHTML = menuItems.map(item => {
+        let badgeHTML = '';
+        if (item.stock === 0) {
+            badgeHTML = `<span class="inv-badge out-stock">Out of Stock</span>`;
+        } else if (item.stock <= 5) {
+            badgeHTML = `<span class="inv-badge low-stock">Low Stock</span>`;
+        } else {
+            badgeHTML = `<span class="inv-badge in-stock">In Stock</span>`;
+        }
+
+        const toggleText = item.stock > 0 ? 'Mark Out' : 'Restock (15)';
+
+        return `
+            <tr>
+                <td><strong>${item.name}</strong></td>
+                <td>${item.category}</td>
+                <td><strong>₹${item.price}</strong></td>
+                <td>
+                    <div class="stock-stepper">
+                        <button type="button" class="stock-step-btn" onclick="adjustItemStock(${item.id}, -1)">-</button>
+                        <strong>${item.stock}</strong>
+                        <button type="button" class="stock-step-btn" onclick="adjustItemStock(${item.id}, 1)">+</button>
+                    </div>
+                </td>
+                <td>${badgeHTML}</td>
+                <td>
+                    <button type="button" class="stock-toggle-btn" onclick="toggleStockStatus(${item.id})">${toggleText}</button>
+                </td>
+            </tr>
+        `;
+    }).join('');
+};
+
+// Inventory tab par click thay tyare automatic refresh karo
+document.addEventListener('click', function(e) {
+    const btn = e.target.closest('button');
+    if (btn && btn.textContent.includes('Inventory')) {
+        window.renderInventory();
+    }
+});
+
+renderMenu('All');
+window.renderInventory();
+
+// --- Phase 5: Table QR Generator & Auto-Detect ---
+function getCurrentSelectedTable() {
+    const selectEl = document.getElementById('table-select');
+    if (selectEl && selectEl.value) return selectEl.value;
+    const triggerEl = document.querySelector('.custom-select-trigger span, #selected-table-text');
+    return triggerEl ? triggerEl.textContent.trim() : 'Table 1';
+}
+
+window.openQrModal = function() {
+    const modal = document.getElementById('qr-modal');
+    if (!modal) return;
+
+    const currentTable = getCurrentSelectedTable();
+    const baseUrl = window.location.href.split('?')[0];
+    const tableUrl = `${baseUrl}?table=${encodeURIComponent(currentTable)}`;
+    const qrApiUrl = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(tableUrl)}`;
+
+    document.getElementById('qr-modal-title').textContent = `${currentTable} QR Code`;
+    document.getElementById('qr-tent-table').textContent = currentTable;
+    document.getElementById('table-qr-img').src = qrApiUrl;
+
+    modal.classList.add('show');
+    modal.style.display = 'flex';
+};
+
+window.closeQrModal = function() {
+    const modal = document.getElementById('qr-modal');
+    if (modal) {
+        modal.classList.remove('show');
+        modal.style.display = 'none';
+    }
+};
+
+window.closeQrOutside = function(e) {
+    if (e.target && e.target.id === 'qr-modal') {
+        window.closeQrModal();
+    }
+};
+
+window.copyTableLink = function() {
+    const currentTable = getCurrentSelectedTable();
+    const baseUrl = window.location.href.split('?')[0];
+    const tableUrl = `${baseUrl}?table=${encodeURIComponent(currentTable)}`;
+    navigator.clipboard.writeText(tableUrl);
+
+    const btn = document.querySelector('.copy-qr-btn');
+    if (btn) {
+        btn.innerHTML = `<i class="fa-solid fa-check"></i> Copied!`;
+        setTimeout(() => {
+            btn.innerHTML = `<i class="fa-regular fa-copy"></i> Copy Link`;
+        }, 1000);
+    }
+};
+
+// 'Show Table QR' button click detect karo
+document.addEventListener('click', function(e) {
+    const btn = e.target.closest('button');
+    if (btn && btn.textContent.includes('Show Table QR')) {
+        window.openQrModal();
+    }
+});
+
+// URL ma ?table=Table 2 hoy to page load par auto-select karo
+(function autoSelectTableFromUrl() {
+    const params = new URLSearchParams(window.location.search);
+    const tableParam = params.get('table');
+    if (!tableParam) return;
+
+    const selectEl = document.getElementById('table-select');
+    if (selectEl) selectEl.value = tableParam;
+
+    const triggerSpan = document.querySelector('.custom-select-trigger span, #selected-table-text');
+    if (triggerSpan) triggerSpan.textContent = tableParam;
+})();
+
+// --- Phase 6: Thermal Bill, UPI/Cash Split & LocalStorage Auto-Save ---
+const POS_STORAGE_KEY = 'cafeflow_pos_demo_v1';
+
+function savePosData() {
+    try {
+        localStorage.setItem(POS_STORAGE_KEY, JSON.stringify({
+            orders: orders,
+            orderCounter: orderCounter,
+            menuItems: menuItems
+        }));
+    } catch (e) {}
+}
+
+(function loadSavedPosData() {
+    try {
+        const raw = localStorage.getItem(POS_STORAGE_KEY);
+        if (!raw) return;
+        const saved = JSON.parse(raw);
+        if (Array.isArray(saved.orders)) orders = saved.orders;
+        if (saved.orderCounter) orderCounter = saved.orderCounter;
+        if (Array.isArray(saved.menuItems) && saved.menuItems.length > 0) {
+            menuItems.length = 0;
+            saved.menuItems.forEach(item => menuItems.push(item));
+        }
+    } catch (e) {}
+})();
+
+window.completeOrderWithPayment = function(orderId, method) {
+    const order = orders.find(o => o.id === orderId);
+    if (order) {
+        order.status = 'Completed';
+        order.paymentMethod = method;
+        window.renderOwnerDashboard();
+    }
+};
+
+window.openReceiptModal = function(orderId) {
+    const order = orders.find(o => o.id === orderId);
+    const modal = document.getElementById('receipt-modal');
+    const paper = document.getElementById('receipt-paper');
+    if (!order || !modal || !paper) return;
+
+    const subtotal = order.items.reduce((sum, i) => sum + (i.price * i.qty), 0);
+    const gst = order.total - subtotal;
+    const today = new Date().toLocaleDateString('en-IN');
+
+    const itemsRows = order.items.map(i => `
+        <div class="receipt-row">
+            <span>${i.qty}x ${i.name}</span>
+            <span>₹${i.price * i.qty}</span>
+        </div>
+    `).join('');
+
+    document.getElementById('receipt-modal-title').textContent = `Bill #${order.id} • ${order.table}`;
+    paper.innerHTML = `
+        <div class="receipt-center">
+            <h4>CAFEFLOW POS</h4>
+            <div>Anand, Gujarat</div>
+            <div style="font-size:0.75rem; margin-top:4px;">${today} • ${order.time}</div>
+        </div>
+        <div class="receipt-divider"></div>
+        <div class="receipt-row"><span>Order: <strong>#${order.id}</strong></span><span><strong>${order.table}</strong></span></div>
+        <div class="receipt-divider"></div>
+        ${itemsRows}
+        <div class="receipt-divider"></div>
+        <div class="receipt-row"><span>Subtotal</span><span>₹${subtotal}</span></div>
+        <div class="receipt-row"><span>GST (5%)</span><span>₹${gst}</span></div>
+        <div class="receipt-divider"></div>
+        <div class="receipt-row bold"><span>GRAND TOTAL</span><span>₹${order.total}</span></div>
+        <div class="receipt-divider"></div>
+        <div class="receipt-center" style="margin-bottom:0; font-size:0.76rem;">
+            <div>Status: ${order.paymentMethod ? `PAID (${order.paymentMethod})` : order.status.toUpperCase()}</div>
+            <div style="margin-top:4px;">Thank you! Visit Again</div>
+        </div>
+    `;
+
+    modal.classList.add('show');
+    modal.style.display = 'flex';
+};
+
+window.closeReceiptModal = function() {
+    const modal = document.getElementById('receipt-modal');
+    if (modal) {
+        modal.classList.remove('show');
+        modal.style.display = 'none';
+    }
+};
+
+window.closeReceiptOutside = function(e) {
+    if (e.target && e.target.id === 'receipt-modal') {
+        window.closeReceiptModal();
+    }
+};
+
+// Owner Dashboard ne Bill button + Cash/UPI split sathe upgrade karo
+window.renderOwnerDashboard = function(filterStatus = currentOrderFilter) {
+    currentOrderFilter = filterStatus;
+    const grid = document.getElementById('owner-orders-grid');
+    if (!grid) return;
+
+    const totalRevenue = orders.reduce((sum, o) => sum + (Number(o.total) || 0), 0);
+    const upiTotal = orders.filter(o => o.paymentMethod === 'UPI').reduce((sum, o) => sum + (Number(o.total) || 0), 0);
+    const cashTotal = orders.filter(o => o.paymentMethod === 'Cash').reduce((sum, o) => sum + (Number(o.total) || 0), 0);
+    const activeCount = orders.filter(o => o.status !== 'Completed').length;
+    const completedCount = orders.filter(o => o.status === 'Completed').length;
+
+    const revEl = document.getElementById('stat-revenue') || document.querySelector('.stats-grid .stat-card:first-child h3');
+    if (revEl) {
+        revEl.innerHTML = `₹${totalRevenue}<div class="rev-split-text">UPI: ₹${upiTotal} • Cash: ₹${cashTotal}</div>`;
+    }
+    if (document.getElementById('stat-active')) document.getElementById('stat-active').textContent = activeCount;
+    if (document.getElementById('stat-completed')) document.getElementById('stat-completed').textContent = completedCount;
+
+    const filteredOrders = filterStatus === 'All'
+        ? orders
+        : orders.filter(o => o.status === filterStatus);
+
+    if (filteredOrders.length === 0) {
+        grid.innerHTML = `
+            <div class="empty-orders-box">
+                <i class="fa-solid fa-receipt"></i>
+                <h4>No ${filterStatus === 'All' ? '' : filterStatus} Orders Yet</h4>
+                <p>Customer Menu mathi order place karo etle ahi live dekhase.</p>
+            </div>
+        `;
+        savePosData();
+        return;
+    }
+
+    grid.innerHTML = filteredOrders.map(order => {
+        const itemsHTML = order.items.map(item => `
+            <div class="kot-item-line">
+                <span><strong>${item.qty}x</strong> ${item.name}</span>
+                <span>₹${item.price * item.qty}</span>
+            </div>
+        `).join('');
+
+        const noteHTML = order.note 
+            ? `<div class="kot-note"><i class="fa-regular fa-note-sticky"></i> Note: ${order.note}</div>` 
+            : '';
+
+        let actionBtnHTML = '';
+        if (order.status === 'Pending') {
+            actionBtnHTML = `<button class="status-action-btn btn-accept" onclick="updateOrderStatus(${order.id}, 'Preparing')">Accept & Cook</button>`;
+        } else if (order.status === 'Preparing') {
+            actionBtnHTML = `<button class="status-action-btn btn-ready" onclick="updateOrderStatus(${order.id}, 'Ready')">Mark Ready</button>`;
+        } else if (order.status === 'Ready') {
+            actionBtnHTML = `
+                <button class="status-action-btn btn-upi" onclick="completeOrderWithPayment(${order.id}, 'UPI')">UPI</button>
+                <button class="status-action-btn btn-cash" onclick="completeOrderWithPayment(${order.id}, 'Cash')">Cash</button>
+            `;
+        } else {
+            const payTag = order.paymentMethod ? `Paid (${order.paymentMethod})` : 'Paid';
+            actionBtnHTML = `<span style="font-size:0.78rem; font-weight:700; color:#16a34a;"><i class="fa-solid fa-check-double"></i> ${payTag}</span>`;
+        }
+
+        return `
+            <div class="order-card">
+                <div>
+                    <div class="order-card-top">
+                        <div>
+                            <div class="order-id-badge">Order #${order.id} • ${order.table}</div>
+                            <div class="order-meta"><i class="fa-regular fa-clock"></i> ${order.time}</div>
+                        </div>
+                        <span class="status-pill ${order.status}">${order.status}</span>
+                    </div>
+                    <div class="kot-items" style="margin-top: 10px;">
+                        ${itemsHTML}
+                    </div>
+                    ${noteHTML ? `<div style="margin-top: 10px;">${noteHTML}</div>` : ''}
+                </div>
+                <div class="order-card-bottom">
+                    <span class="order-total-amt">₹${order.total}</span>
+                    <div class="kot-btn-group">
+                        <button type="button" class="print-bill-mini-btn" onclick="openReceiptModal(${order.id})" title="Print Bill">
+                            <i class="fa-solid fa-print"></i> Bill
+                        </button>
+                        ${actionBtnHTML}
+                    </div>
+                </div>
+            </div>
+        `;
+    }).join('');
+
+    savePosData();
+};
+
+// Inventory change thay tyare pan auto-save karo
+const baseRenderInventory = window.renderInventory;
+window.renderInventory = function() {
+    if (baseRenderInventory) baseRenderInventory();
+    savePosData();
+};
+
+// Reset Demo ma localStorage pan clear karo
+const baseResetDashboard = window.resetDashboard;
+window.resetDashboard = function() {
+    localStorage.removeItem(POS_STORAGE_KEY);
+    if (baseResetDashboard) baseResetDashboard();
+};
+
+renderMenu(currentCategory);
+window.renderInventory();
+window.renderOwnerDashboard();
+
+/* ==========================================================================
+   FINAL UNIFIED MODULE: Strict Password Lock, Control Panel & QR Isolation
+   ========================================================================== */
+(function () {
+    const ACCOUNTS_KEY = 'dinepulse_cafe_accounts_v1';
+    const SESSION_KEY = 'dinepulse_active_cafe_id';
+
+    // Purano localStorage login clear karo jethi browser kholta j password mange
+    localStorage.removeItem(SESSION_KEY);
+
+    const defaultAccounts = {
+        'dinepluspos': {
+            cafeId: 'dinepluspos',
+            password: '1234',
+            cafeName: 'DinePlus POS',
+            address: 'Ajarpura, Anand',
+            phone: '+91 97379 03340'
+        }
+    };
+
+    const defaultCpSettings = {
+        posBrand: 'DinePlus POS',
+        cafeName: 'DinePlus POS',
+        address: 'Ajarpura, Anand',
+        phone: '+91 97379 03340',
+        tableCount: 5,
+        soundEnabled: true
+    };
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const qrCafeParam = urlParams.get('cafe');
+    const qrTableParam = urlParams.get('table');
+
+    let activeCafeId = qrCafeParam || sessionStorage.getItem(SESSION_KEY) || '';
+    let cpSettings = Object.assign({}, defaultCpSettings);
+    let isPosActive = true;
+    let currentViewRole = 'owner';
+
+    function getCafeAccounts() {
+        const saved = JSON.parse(localStorage.getItem(ACCOUNTS_KEY) || '{}');
+        delete saved['yash'];
+        const merged = Object.assign({}, defaultAccounts, saved);
+        localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(merged));
+        return merged;
+    }
+
+    function getTenantDataKey(id) {
+        return `dinepulse_pos_data_${id || 'dinepluspos'}`;
+    }
+
+    function getTenantSettingsKey(id) {
+        return `dinepulse_cp_settings_${id || 'dinepluspos'}`;
+    }
+
+    // --- 1. Helpers ---
+    function playOrderChime() {
+        if (!cpSettings.soundEnabled) return;
+        try {
+            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(880, ctx.currentTime);
+            osc.frequency.setValueAtTime(1174.66, ctx.currentTime + 0.12);
+            gain.gain.setValueAtTime(0.15, ctx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start();
+            osc.stop(ctx.currentTime + 0.45);
+        } catch (e) {}
+    }
+        function getOwnerPillElement() {
+            const header = document.querySelector('header, nav, .navbar');
+                if (!header) return null;
+                return header.querySelector('.admin-badge') || Array.from(header.querySelectorAll('div, button')).find(el =>
+                    (el.textContent.includes('POS Active') || el.textContent.includes('POS Closed') || el.textContent.includes('Menu View')) &&
+                    el.offsetWidth >= 45 && el.offsetWidth <= 260
+                 ) || null;
+        }
+
+    function rebuildDynamicTables(count) {
+        const optionsBox = document.getElementById('table-options');
+        if (!optionsBox) return;
+        const total = Number(count) || 5;
+        let html = '';
+        for (let i = 1; i <= total; i++) {
+            const tName = `Table ${i}`;
+            html += `
+                <div class="custom-option ${i === 1 ? 'active' : ''}" onclick="selectTable('${tName}', this)">
+                    <span><i class="fa-solid fa-chair"></i> ${tName}</span>
+                    <i class="fa-solid fa-check check-icon"></i>
+                </div>
+            `;
+        }
+        optionsBox.innerHTML = html;
+    }
+
+    // --- 2. White-Label Branding & Status UI ---
+    function applyOutletBrandingUI() {
+        const isQrCustomer = Boolean(qrTableParam);
+
+        const nav = document.querySelector('nav.navbar, header');
+        if (nav) {
+            const brandEl = nav.querySelector('.logo span, .brand span, .logo, a');
+            if (brandEl) {
+                const walker = document.createTreeWalker(brandEl, NodeFilter.SHOW_TEXT, null, false);
+                let node;
+                while ((node = walker.nextNode())) {
+                    if (node.nodeValue.trim().length > 1) {
+                        node.nodeValue = ` ${cpSettings.cafeName}`;
+                        break;
+                    }
+                }
+            }
+        }
+
+        const pill = getOwnerPillElement();
+        if (pill) {
+            const iconEl = pill.querySelector('i');
+            if (iconEl) iconEl.className = 'fa-solid fa-cash-register';
+
+            const walker = document.createTreeWalker(pill, NodeFilter.SHOW_TEXT, null, false);
+            let node;
+            while ((node = walker.nextNode())) {
+                const txt = node.nodeValue.trim();
+                if (txt && txt !== 'POS Active' && txt !== 'POS Closed' && txt !== 'Menu View') {
+                    node.nodeValue = cpSettings.posBrand;
+                    break;
+                }
+            }
+        }
+
+        document.title = isQrCustomer
+            ? `${cpSettings.cafeName} • Digital Menu`
+            : `${cpSettings.cafeName} | ${cpSettings.posBrand}`;
+
+        const qrBrand = document.querySelector('.qr-brand-tag');
+        if (qrBrand) {
+            qrBrand.innerHTML = `<i class="fa-solid fa-mug-hot"></i> ${cpSettings.cafeName}`;
+        }
+
+        const customerView = document.getElementById('customer-view');
+        if (customerView) {
+            let footer = document.getElementById('pos-powered-footer');
+            if (!footer) {
+                footer = document.createElement('div');
+                footer.id = 'pos-powered-footer';
+                footer.className = 'pos-powered-footer';
+                customerView.appendChild(footer);
+            }
+            footer.innerHTML = `<i class="fa-solid fa-bolt" style="color:#f59e0b;"></i> Powered by <span>${cpSettings.posBrand}</span>`;
+        }
+
+        rebuildDynamicTables(cpSettings.tableCount);
+    }
+
+    function syncOwnerPillUI() {
+        const pill = getOwnerPillElement();
+        if (pill) {
+            const walker = document.createTreeWalker(pill, NodeFilter.SHOW_TEXT, null, false);
+            let node;
+            while ((node = walker.nextNode())) {
+                const txt = node.nodeValue.trim();
+                if (txt === 'POS Active' || txt === 'POS Closed' || txt === 'Menu View') {
+                    const label = currentViewRole === 'customer'
+                        ? 'Menu View'
+                        : (isPosActive ? 'POS Active' : 'POS Closed');
+                    node.nodeValue = node.nodeValue.replace(txt, label);
+                    if (node.parentElement) {
+                        node.parentElement.style.color = isPosActive ? '#4ade80' : '#f87171';
+                    }
+                }
+            }
+
+            pill.querySelectorAll('span, div').forEach(el => {
+                if (el.offsetWidth > 0 && el.offsetWidth <= 14 && el.offsetHeight <= 14) {
+                    el.style.backgroundColor = isPosActive ? '#22c55e' : '#ef4444';
+                }
+            });
+        }
+
+        const customerView = document.getElementById('customer-view');
+        if (customerView) {
+            let banner = document.getElementById('pos-closed-banner');
+            if (!banner) {
+                banner = document.createElement('div');
+                banner.id = 'pos-closed-banner';
+                banner.className = 'pos-closed-banner';
+                banner.innerHTML = `<i class="fa-solid fa-circle-exclamation"></i> Kitchen is currently closed. Online table ordering is paused.`;
+                customerView.insertBefore(banner, customerView.firstChild);
+            }
+            banner.style.display = isPosActive ? 'none' : 'flex';
+        }
+    }
+
+    // --- 3. Tenant Data Storage ---
+    window.savePosData = function () {
+        if (!activeCafeId) return;
+        const payload = {
+            orders: orders,
+            orderCounter: orderCounter,
+            stockMap: menuItems.reduce((acc, item) => {
+                acc[item.id] = item.stock;
+                return acc;
+            }, {})
+        };
+        localStorage.setItem(getTenantDataKey(activeCafeId), JSON.stringify(payload));
+    };
+
+    function loadTenantPosState(cafeId) {
+        const accounts = getCafeAccounts();
+        const account = accounts[cafeId] || defaultAccounts['dinepluspos'];
+
+        const savedSettings = JSON.parse(localStorage.getItem(getTenantSettingsKey(cafeId)) || 'null');
+        cpSettings = Object.assign({}, defaultCpSettings, {
+            posBrand: 'DinePlus POS',
+            cafeName: account.cafeName,
+            address: account.address,
+            phone: account.phone
+        }, savedSettings || {});
+
+        const savedData = JSON.parse(localStorage.getItem(getTenantDataKey(cafeId)) || 'null');
+        orders.length = 0;
+        if (savedData && Array.isArray(savedData.orders)) {
+            savedData.orders.forEach(o => orders.push(o));
+            orderCounter = savedData.orderCounter || (orders.length + 1);
+        } else {
+            orderCounter = 1;
+        }
+
+        menuItems.forEach(item => {
+            item.stock = (savedData && savedData.stockMap && savedData.stockMap[item.id] !== undefined)
+                ? savedData.stockMap[item.id]
+                : 15;
+        });
+
+        cart = {};
+        if (typeof updateFloatingCart === 'function') updateFloatingCart();
+        if (typeof renderMenu === 'function') renderMenu(typeof currentCategory !== 'undefined' ? currentCategory : 'All');
+        if (typeof window.renderInventory === 'function') window.renderInventory();
+        if (typeof window.renderOwnerDashboard === 'function') window.renderOwnerDashboard('All');
+
+        applyOutletBrandingUI();
+        syncOwnerPillUI();
+    }
+
+    // --- 4. Top-Right Control Panel Dropdown ---
+    function renderOwnerDropdown() {
+        let menu = document.getElementById('owner-dropdown-menu');
+        if (!menu) {
+            menu = document.createElement('div');
+            menu.id = 'owner-dropdown-menu';
+            menu.className = 'owner-dropdown';
+            menu.onclick = e => e.stopPropagation();
+            document.body.appendChild(menu);
+        }
+
+        menu.innerHTML = `
+            <div class="owner-dd-header">
+                <strong>${cpSettings.cafeName}</strong>
+                <span>ID: ${activeCafeId || 'dinepluspos'} • ${cpSettings.posBrand}</span>
+            </div>
+
+            <div class="owner-dd-label">Change Cafe & POS Branding</div>
+            <div class="cp-dd-grid">
+                <div class="cp-dd-2col">
+                    <div class="cp-dd-field">
+                        <label>Cafe Brand Name</label>
+                        <input type="text" id="dd-cp-cafe" value="${cpSettings.cafeName}">
+                    </div>
+                    <div class="cp-dd-field">
+                        <label>POS Software</label>
+                        <input type="text" id="dd-cp-brand" value="${cpSettings.posBrand}">
+                    </div>
+                </div>
+                <div class="cp-dd-2col">
+                    <div class="cp-dd-field">
+                        <label>Bill Address</label>
+                        <input type="text" id="dd-cp-address" value="${cpSettings.address}">
+                    </div>
+                    <div class="cp-dd-field">
+                        <label>Total Tables</label>
+                        <select id="dd-cp-tables">
+                            <option value="5" ${cpSettings.tableCount == 5 ? 'selected' : ''}>5 Tables</option>
+                            <option value="8" ${cpSettings.tableCount == 8 ? 'selected' : ''}>8 Tables</option>
+                            <option value="10" ${cpSettings.tableCount == 10 ? 'selected' : ''}>10 Tables</option>
+                            <option value="15" ${cpSettings.tableCount == 15 ? 'selected' : ''}>15 Tables</option>
+                            <option value="20" ${cpSettings.tableCount == 20 ? 'selected' : ''}>20 Tables</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="cp-dd-field">
+                    <label>Outlet Phone (On Thermal Bill)</label>
+                    <input type="text" id="dd-cp-phone" value="${cpSettings.phone}">
+                </div>
+                <button type="button" id="dd-cp-save-btn" class="cp-dd-save" onclick="saveDropdownControlPanel()">
+                    <i class="fa-solid fa-check"></i> Apply Changes
+                </button>
+            </div>
+
+            <div class="owner-dd-divider"></div>
+            <div class="owner-dd-label">View Mode</div>
+            <button type="button" class="owner-dd-item ${currentViewRole === 'owner' ? 'active-role' : ''}" onclick="switchPosRole('owner')">
+                <span><i class="fa-solid fa-store"></i> Admin POS View</span>
+                ${currentViewRole === 'owner' ? '<i class="fa-solid fa-check"></i>' : ''}
+            </button>
+            <button type="button" class="owner-dd-item ${currentViewRole === 'customer' ? 'active-role' : ''}" onclick="switchPosRole('customer')">
+                <span><i class="fa-solid fa-mobile-screen"></i> Customer QR View</span>
+                ${currentViewRole === 'customer' ? '<i class="fa-solid fa-check"></i>' : ''}
+            </button>
+
+            <div class="owner-dd-divider"></div>
+            <div class="owner-dd-label">Store Controls</div>
+            <button type="button" class="owner-dd-item" onclick="togglePosActiveStatus()">
+                <span><i class="fa-solid fa-power-off"></i> Accepting Orders</span>
+                <span class="dd-status-pill ${isPosActive ? 'on' : 'off'}">${isPosActive ? 'ACTIVE' : 'CLOSED'}</span>
+            </button>
+            <button type="button" class="owner-dd-item" onclick="toggleDropdownSound()">
+                <span><i class="fa-solid fa-bell"></i> Order Bell Sound</span>
+                <span class="dd-status-pill ${cpSettings.soundEnabled ? 'on' : 'off'}">${cpSettings.soundEnabled ? 'ON' : 'MUTED'}</span>
+            </button>
+
+            <div class="owner-dd-divider"></div>
+            <button type="button" class="owner-dd-item danger" onclick="closeOwnerDropdown(); resetDashboard();">
+                <span><i class="fa-solid fa-trash-can"></i> Reset All Demo Data</span>
+            </button>
+            <button type="button" class="owner-dd-item danger" onclick="closeOwnerDropdown(); logoutCafeAccount();">
+                <span><i class="fa-solid fa-right-from-bracket"></i> Switch Cafe / Logout</span>
+            </button>
+        `;
+    }
+
+    function closeOwnerDropdown() {
+        const menu = document.getElementById('owner-dropdown-menu');
+        if (menu) menu.classList.remove('open');
+    }
+
+    function toggleOwnerDropdown() {
+        renderOwnerDropdown();
+        const menu = document.getElementById('owner-dropdown-menu');
+        const pill = getOwnerPillElement();
+        if (!menu || !pill) return;
+
+        const rect = pill.getBoundingClientRect();
+        menu.style.top = `${rect.bottom + 8}px`;
+        menu.style.right = `${Math.max(12, window.innerWidth - rect.right)}px`;
+        menu.classList.toggle('open');
+    }
+
+    window.closeOwnerDropdown = closeOwnerDropdown;
+
+    window.saveDropdownControlPanel = function () {
+        const cafeInput = document.getElementById('dd-cp-cafe');
+        const brandInput = document.getElementById('dd-cp-brand');
+        const addrInput = document.getElementById('dd-cp-address');
+        const phoneInput = document.getElementById('dd-cp-phone');
+        const tableSelect = document.getElementById('dd-cp-tables');
+
+        if (cafeInput && cafeInput.value.trim()) cpSettings.cafeName = cafeInput.value.trim();
+        if (brandInput && brandInput.value.trim()) cpSettings.posBrand = brandInput.value.trim();
+        if (addrInput) cpSettings.address = addrInput.value.trim() || defaultCpSettings.address;
+        if (phoneInput) cpSettings.phone = phoneInput.value.trim();
+        if (tableSelect) cpSettings.tableCount = Number(tableSelect.value) || 5;
+
+        if (activeCafeId) {
+            localStorage.setItem(getTenantSettingsKey(activeCafeId), JSON.stringify(cpSettings));
+        }
+
+        applyOutletBrandingUI();
+
+        const headerTitle = document.querySelector('#owner-dropdown-menu .owner-dd-header strong');
+        const headerSub = document.querySelector('#owner-dropdown-menu .owner-dd-header span');
+        if (headerTitle) headerTitle.textContent = cpSettings.cafeName;
+        if (headerSub) headerSub.textContent = `ID: ${activeCafeId || 'dinepluspos'} • ${cpSettings.posBrand}`;
+
+        const saveBtn = document.getElementById('dd-cp-save-btn');
+        if (saveBtn) {
+            saveBtn.innerHTML = `<i class="fa-solid fa-check"></i> Applied!`;
+            setTimeout(() => {
+                if (saveBtn) saveBtn.innerHTML = `<i class="fa-solid fa-check"></i> Apply Changes`;
+            }, 900);
+        }
+    };
+
+    window.switchPosRole = function (role) {
+        currentViewRole = role;
+        const header = document.querySelector('header, nav, .navbar');
+        if (header) {
+            header.querySelectorAll('button').forEach(btn => {
+                const text = btn.textContent.trim();
+                if (text.includes('Owner Dashboard') || text.includes('Inventory')) {
+                    btn.style.display = role === 'owner' ? '' : 'none';
+                }
+                if (role === 'customer' && text.includes('Customer Menu')) {
+                    btn.click();
+                }
+            });
+        }
+        syncOwnerPillUI();
+        renderOwnerDropdown();
+        closeOwnerDropdown();
+    };
+
+    window.togglePosActiveStatus = function () {
+        isPosActive = !isPosActive;
+        syncOwnerPillUI();
+        renderOwnerDropdown();
+    };
+
+    window.toggleDropdownSound = function () {
+        cpSettings.soundEnabled = !cpSettings.soundEnabled;
+        if (activeCafeId) {
+            localStorage.setItem(getTenantSettingsKey(activeCafeId), JSON.stringify(cpSettings));
+        }
+        if (cpSettings.soundEnabled) playOrderChime();
+        renderOwnerDropdown();
+    };
+
+    // --- 5. Orders, Receipts & Reset Hooks ---
+    const corePlaceOrder = window.placeOrder;
+    window.placeOrder = function () {
+        if (!isPosActive) {
+            alert('Kitchen is currently closed! Switch POS status to ACTIVE from Control Panel.');
+            return;
+        }
+
+        const prevCount = orders.length;
+        if (corePlaceOrder) corePlaceOrder();
+
+        if (orders.length > prevCount) {
+            if (qrTableParam) {
+                const latestOrder = orders.reduce((max, o) => (o.id > max.id ? o : max), orders[0]);
+                if (latestOrder) latestOrder.table = qrTableParam;
+                window.savePosData();
+            }
+            playOrderChime();
+        }
+    };
+
+    const coreOpenReceipt = window.openReceiptModal;
+    window.openReceiptModal = function (orderId) {
+        if (coreOpenReceipt) coreOpenReceipt(orderId);
+        const paper = document.getElementById('receipt-paper');
+        if (!paper) return;
+
+        const extraInfo = [
+            cpSettings.address,
+            cpSettings.phone ? `Ph: ${cpSettings.phone}` : ''
+        ].filter(Boolean).join('<br>');
+
+        paper.innerHTML = paper.innerHTML
+            .replace(/CAFEFLOW POS|URBAN BREW CAFE|DINEPLUS POS/gi, cpSettings.cafeName.toUpperCase())
+            .replace('Anand, Gujarat', extraInfo);
+
+        if (!paper.innerHTML.includes('Powered by')) {
+            paper.innerHTML += `
+                <div style="text-align:center; font-size:0.68rem; color:#64748b; margin-top:8px;">
+                    Powered by ${cpSettings.posBrand}
+                </div>
+            `;
+        }
+    };
+
+    window.resetDashboard = function () {
+        if (activeCafeId) {
+            localStorage.removeItem(getTenantDataKey(activeCafeId));
+            localStorage.removeItem(getTenantSettingsKey(activeCafeId));
+        }
+        isPosActive = true;
+        loadTenantPosState(activeCafeId || 'dinepluspos');
+
+        document.querySelectorAll('.dash-filter-btn').forEach(b => b.classList.remove('active'));
+        const allBtn = document.querySelector('.dash-filter-btn');
+        if (allBtn) allBtn.classList.add('active');
+
+        alert('Demo Data Reset Done! Default settings, ₹0 Revenue ane Order #1 thi ready che.');
+    };
+
+    // --- 6. QR Modal Tenant Injection ---
+    function injectCafeIdIntoQrModal() {
+        if (!activeCafeId) return;
+        const baseUrl = `${window.location.origin}${window.location.pathname}`;
+        const currentTbl = (document.getElementById('selected-table-text')?.textContent || 'Table 1').trim();
+        const tenantQrUrl = `${baseUrl}?cafe=${encodeURIComponent(activeCafeId)}&table=${encodeURIComponent(currentTbl)}`;
+
+        document.querySelectorAll('img').forEach(img => {
+            if (img.src && img.src.includes('qrserver.com') && !img.src.includes('cafe%3D')) {
+                img.src = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(tenantQrUrl)}`;
+            }
+        });
+
+        document.querySelectorAll('#qr-modal p, #qr-modal span, #qr-modal input, .qr-url-text').forEach(el => {
+            if (el.tagName === 'INPUT' && el.value.includes('?table=')) {
+                el.value = tenantQrUrl;
+            } else if (el.textContent && el.textContent.includes('?table=') && !el.textContent.includes('?cafe=')) {
+                el.textContent = tenantQrUrl;
+            }
+        });
+    }
+
+    // --- 7. Strict Password-Locked Login / Register Screen ---
+    function ensureAuthStyles() {
+        if (document.getElementById('dineplus-auth-style')) return;
+        const style = document.createElement('style');
+        style.id = 'dineplus-auth-style';
+        style.textContent = `
+            .auth-overlay { position: fixed; inset: 0; background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); z-index: 9999; display: flex; align-items: center; justify-content: center; padding: 16px; }
+            .auth-overlay.hidden { display: none !important; }
+            .auth-card { width: 100%; max-width: 390px; background: #ffffff; border-radius: 20px; padding: 28px 24px; box-shadow: 0 24px 48px rgba(0,0,0,0.4); }
+            .auth-brand { text-align: center; margin-bottom: 18px; }
+            .auth-brand-icon { width: 52px; height: 52px; background: linear-gradient(135deg, #f59e0b, #ea580c); color: #fff; border-radius: 14px; display: inline-flex; align-items: center; justify-content: center; font-size: 1.4rem; margin-bottom: 10px; }
+            .auth-brand h2 { font-size: 1.35rem; color: #0f172a; margin-bottom: 4px; }
+            .auth-brand p { font-size: 0.82rem; color: #64748b; }
+            .auth-tabs { display: grid; grid-template-columns: 1fr 1fr; background: #f1f5f9; padding: 4px; border-radius: 10px; margin-bottom: 16px; }
+            .auth-tab { border: none; background: transparent; padding: 8px; border-radius: 8px; font-size: 0.82rem; font-weight: 700; color: #64748b; cursor: pointer; }
+            .auth-tab.active { background: #fff; color: #0f172a; box-shadow: 0 2px 6px rgba(15,23,42,0.08); }
+            .auth-field { margin-bottom: 12px; }
+            .auth-field label { display: block; font-size: 0.75rem; font-weight: 700; color: #334155; margin-bottom: 4px; }
+            .auth-field input { width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 10px; font-size: 0.88rem; font-weight: 600; color: #0f172a; background: #f8fafc; outline: none; box-sizing: border-box; }
+            .auth-field input:focus { border-color: #ea580c; background: #fff; }
+            .auth-submit-btn { width: 100%; background: linear-gradient(135deg, #f59e0b, #ea580c); color: #fff; border: none; padding: 11px; border-radius: 11px; font-size: 0.9rem; font-weight: 700; cursor: pointer; margin-top: 6px; }
+            .auth-error { background: #fef2f2; color: #dc2626; font-size: 0.78rem; font-weight: 600; padding: 8px 10px; border-radius: 8px; margin-bottom: 10px; display: none; }
+        `;
+        document.head.appendChild(style);
+    }
+
+    function renderAuthOverlay() {
+        ensureAuthStyles();
+        let overlay = document.getElementById('cafe-auth-overlay');
+        if (!overlay) {
+            overlay = document.createElement('div');
+            overlay.id = 'cafe-auth-overlay';
+            overlay.className = 'auth-overlay';
+            document.body.appendChild(overlay);
+        }
+        overlay.classList.remove('hidden');
+
+        overlay.innerHTML = `
+            <div class="auth-card">
+                <div class="auth-brand">
+                    <div class="auth-brand-icon"><i class="fa-solid fa-cash-register"></i></div>
+                    <h2>DinePlus POS</h2>
+                    <p>Authorized Outlet Login Portal</p>
+                </div>
+
+                <div class="auth-tabs">
+                    <button type="button" class="auth-tab active" id="tab-login" onclick="switchAuthTab('login')">Cafe Login</button>
+                    <button type="button" class="auth-tab" id="tab-register" onclick="switchAuthTab('register')">New Cafe ID</button>
+                </div>
+
+                <div id="auth-error-box" class="auth-error"></div>
+
+                <form id="cafe-login-form" onsubmit="handleCafeLogin(event)">
+                    <div class="auth-field">
+                        <label>Cafe User ID</label>
+                        <input type="text" id="login-cafe-id" placeholder="Enter Cafe User ID" autocomplete="off" required>
+                    </div>
+                    <div class="auth-field">
+                        <label>Password</label>
+                        <input type="password" id="login-cafe-pass" placeholder="Enter Password" required>
+                    </div>
+                    <button type="submit" class="auth-submit-btn">
+                        <i class="fa-solid fa-lock"></i> Unlock POS Dashboard
+                    </button>
+                </form>
+
+                <form id="cafe-register-form" style="display:none;" onsubmit="handleCafeRegister(event)">
+                    <div class="auth-field">
+                        <label>Cafe / Outlet Name</label>
+                        <input type="text" id="reg-cafe-name" placeholder="e.g. Chai & Chill Cafe" required>
+                    </div>
+                    <div class="auth-field">
+                        <label>Create Unique Cafe ID (No spaces)</label>
+                        <input type="text" id="reg-cafe-id" placeholder="e.g. chaichill" required>
+                    </div>
+                    <div class="auth-field">
+                        <label>Create Password</label>
+                        <input type="password" id="reg-cafe-pass" placeholder="Set password" required>
+                    </div>
+                    <button type="submit" class="auth-submit-btn">
+                        <i class="fa-solid fa-plus"></i> Create Outlet & Launch POS
+                    </button>
+                </form>
+            </div>
+        `;
+    }
+
+    function showAuthError(msg) {
+        const box = document.getElementById('auth-error-box');
+        if (box) {
+            box.textContent = msg;
+            box.style.display = 'block';
+        }
+    }
+
+    function completeCafeLogin(id) {
+        activeCafeId = id;
+        sessionStorage.setItem(SESSION_KEY, id);
+        const overlay = document.getElementById('cafe-auth-overlay');
+        if (overlay) overlay.classList.add('hidden');
+        loadTenantPosState(id);
+    }
+
+    window.switchAuthTab = function (tab) {
+        const isLogin = tab === 'login';
+        document.getElementById('tab-login').classList.toggle('active', isLogin);
+        document.getElementById('tab-register').classList.toggle('active', !isLogin);
+        document.getElementById('cafe-login-form').style.display = isLogin ? 'block' : 'none';
+        document.getElementById('cafe-register-form').style.display = isLogin ? 'none' : 'block';
+        document.getElementById('auth-error-box').style.display = 'none';
+    };
+
+    window.handleCafeLogin = function (e) {
+        e.preventDefault();
+        const id = document.getElementById('login-cafe-id').value.trim().toLowerCase();
+        const pass = document.getElementById('login-cafe-pass').value.trim();
+        const accounts = getCafeAccounts();
+
+        if (!accounts[id] || accounts[id].password !== pass) {
+            showAuthError('Invalid Cafe ID or Password! Access Denied.');
+            return;
+        }
+        completeCafeLogin(id);
+    };
+
+    window.handleCafeRegister = function (e) {
+        e.preventDefault();
+        const name = document.getElementById('reg-cafe-name').value.trim();
+        const id = document.getElementById('reg-cafe-id').value.trim().toLowerCase().replace(/[^a-z0-9_]/g, '');
+        const pass = document.getElementById('reg-cafe-pass').value.trim();
+
+        if (!id || id.length < 3) {
+            showAuthError('Cafe ID must be at least 3 letters/numbers.');
+            return;
+        }
+
+        const accounts = getCafeAccounts();
+        if (accounts[id]) {
+            showAuthError('This Cafe ID already exists! Choose another ID.');
+            return;
+        }
+
+        accounts[id] = {
+            cafeId: id,
+            password: pass,
+            cafeName: name,
+            address: 'Anand, Gujarat',
+            phone: ''
+        };
+        localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
+        completeCafeLogin(id);
+    };
+
+    window.logoutCafeAccount = function () {
+        sessionStorage.removeItem(SESSION_KEY);
+        localStorage.removeItem(SESSION_KEY);
+        activeCafeId = '';
+        renderAuthOverlay();
+    };
+
+    // --- 8. Event Listeners & Boot ---
+    document.addEventListener('click', function (e) {
+        const pill = getOwnerPillElement();
+        if (pill && pill.contains(e.target)) {
+            e.stopPropagation();
+            toggleOwnerDropdown();
+            return;
+        }
+        if (e.target.closest('button')?.textContent.includes('Show Table QR')) {
+            setTimeout(injectCafeIdIntoQrModal, 50);
+        }
+        if (!e.target.closest('#owner-dropdown-menu')) {
+            closeOwnerDropdown();
+        }
+    });
+
+    function bootSystem() {
+        const pill = getOwnerPillElement();
+        if (pill) pill.style.cursor = 'pointer';
+
+        if (qrTableParam) {
+            activeCafeId = qrCafeParam || 'dinepluspos';
+            loadTenantPosState(activeCafeId);
+
+            document.querySelectorAll('header button, nav button, .navbar button, .nav-links button').forEach(btn => {
+                const txt = btn.textContent.trim();
+                if (txt.includes('Owner Dashboard') || txt.includes('Inventory')) {
+                    btn.style.setProperty('display', 'none', 'important');
+                }
+            });
+
+            if (pill) pill.style.setProperty('display', 'none', 'important');
+
+            document.querySelectorAll('button').forEach(btn => {
+                if (btn.textContent.includes('Show Table QR')) {
+                    btn.style.setProperty('display', 'none', 'important');
+                }
+            });
+
+            const dropdownBox = document.getElementById('table-dropdown-box');
+            const lockedBadge = document.getElementById('locked-table-badge');
+            const lockedText = document.getElementById('locked-table-text');
+
+            if (dropdownBox) dropdownBox.style.setProperty('display', 'none', 'important');
+            if (lockedText) lockedText.textContent = qrTableParam;
+            if (lockedBadge) lockedBadge.style.setProperty('display', 'inline-flex', 'important');
+
+            const selectedSpan = document.getElementById('selected-table-text');
+            if (selectedSpan) {
+                selectedSpan.innerHTML = `<i class="fa-solid fa-chair"></i> ${qrTableParam}`;
+            }
+            if (typeof selectedTable !== 'undefined') {
+                selectedTable = qrTableParam;
+            }
+            return;
+        }
+
+        if (activeCafeId && getCafeAccounts()[activeCafeId]) {
+            loadTenantPosState(activeCafeId);
+        } else {
+            renderAuthOverlay();
+        }
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', bootSystem);
+    } else {
+        bootSystem();
+    }
+})();
+/* ==========================================================================
+   PHASE 12: INVENTORY TABLE PRICE EDITOR, OFFERS & COMBOS MANAGER (CLEAN)
+   ========================================================================== */
+(function () {
+    if (typeof menuItems === 'undefined') return;
+
+    const baseMenuBackup = JSON.parse(JSON.stringify(menuItems));
+    let isDecorating = false;
+
+    function getActiveCafeStorageKey() {
+        const id = sessionStorage.getItem('dinepulse_active_cafe_id') ||
+                   new URLSearchParams(window.location.search).get('cafe') ||
+                   'dinepluspos';
+        return `dinepulse_pos_data_${id}`;
+    }
+
+    // 1. Per-Cafe Menu & Price Persistence
+    const prevSavePosData = window.savePosData;
+    window.savePosData = function () {
+        if (prevSavePosData) prevSavePosData();
+        const key = getActiveCafeStorageKey();
+        const existing = JSON.parse(localStorage.getItem(key) || '{}');
+        existing.savedMenu = menuItems;
+        localStorage.setItem(key, JSON.stringify(existing));
+    };
+
+    function syncSavedMenuForCurrentCafe() {
+        const key = getActiveCafeStorageKey();
+        const existing = JSON.parse(localStorage.getItem(key) || 'null');
+        if (existing && Array.isArray(existing.savedMenu) && existing.savedMenu.length > 0) {
+            menuItems.length = 0;
+            existing.savedMenu.forEach(item => menuItems.push(item));
+            if (typeof renderMenu === 'function') renderMenu(typeof currentCategory !== 'undefined' ? currentCategory : 'All');
+            if (typeof renderInventory === 'function') renderInventory();
+        }
+    }
+
+    const prevResetDash = window.resetDashboard;
+    window.resetDashboard = function () {
+        menuItems.length = 0;
+        baseMenuBackup.forEach(item => menuItems.push(Object.assign({}, item)));
+        if (prevResetDash) prevResetDash();
+    };
+
+    // 2. Quick -₹10 / +₹10 Price Adjustment
+    window.quickAdjustItemPrice = function (itemId, delta) {
+        const item = menuItems.find(m => String(m.id) === String(itemId));
+        if (!item) return;
+        item.price = Math.max(5, (Number(item.price) || 0) + delta);
+        window.savePosData();
+        if (typeof renderMenu === 'function') renderMenu(typeof currentCategory !== 'undefined' ? currentCategory : 'All');
+        if (typeof renderInventory === 'function') renderInventory();
+    };
+
+    // 3. Edit Price / Create Offer & Combo Modal
+    function ensureEditorModal() {
+        let overlay = document.getElementById('item-editor-overlay');
+        if (overlay) return overlay;
+
+        overlay = document.createElement('div');
+        overlay.id = 'item-editor-overlay';
+        overlay.className = 'item-editor-overlay';
+        overlay.onclick = e => { if (e.target === overlay) closeItemEditor(); };
+        overlay.innerHTML = `
+            <div class="item-editor-card">
+                <div class="ie-header">
+                    <h3 id="ie-modal-title">Edit Item Price & Offer</h3>
+                    <button type="button" class="ie-close" onclick="closeItemEditor()">✕</button>
+                </div>
+                <form onsubmit="saveItemEditorForm(event)">
+                    <input type="hidden" id="ie-item-id">
+
+                    <div class="ie-field">
+                        <label>Item / Combo Name</label>
+                        <input type="text" id="ie-name" placeholder="e.g. Cold Coffee + Fries Combo" required>
+                    </div>
+
+                    <div class="ie-2col">
+                        <div class="ie-field">
+                            <label>Category</label>
+                            <select id="ie-category">
+                                <option value="Offers & Combos">Offers & Combos</option>
+                                <option value="Coffee & Shakes">Coffee & Shakes</option>
+                                <option value="Sandwiches & Fries">Sandwiches & Fries</option>
+                                <option value="Pizza">Pizza</option>
+                                <option value="Desserts">Desserts</option>
+                            </select>
+                        </div>
+                        <div class="ie-field">
+                            <label>Offer / Combo Badge</label>
+                            <select id="ie-offer-tag">
+                                <option value="">None</option>
+                                <option value="COMBO DEAL">COMBO DEAL</option>
+                                <option value="NEW OFFER">NEW OFFER</option>
+                                <option value="10% OFF">10% OFF</option>
+                                <option value="20% OFF">20% OFF</option>
+                                <option value="BUY 1 GET 1">BUY 1 GET 1</option>
+                                <option value="TODAY'S SPECIAL">TODAY'S SPECIAL</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="ie-2col">
+                        <div class="ie-field">
+                            <label>Selling Price (₹)</label>
+                            <div class="ie-price-stepper">
+                                <button type="button" class="ie-step-btn" onclick="stepEditorPrice(-10)">-10</button>
+                                <input type="number" id="ie-price" min="1" required>
+                                <button type="button" class="ie-step-btn" onclick="stepEditorPrice(10)">+10</button>
+                            </div>
+                        </div>
+                        <div class="ie-field">
+                            <label>Original MRP (Strike-through)</label>
+                            <input type="number" id="ie-mrp" placeholder="Optional e.g. 250">
+                        </div>
+                    </div>
+
+                    <div class="ie-2col">
+                        <div class="ie-field">
+                            <label>Available Stock</label>
+                            <input type="number" id="ie-stock" min="0" value="15" required>
+                        </div>
+                        <div class="ie-field">
+                            <label>Description / Combo Details</label>
+                            <input type="text" id="ie-desc" placeholder="e.g. 1 Cold Coffee + 1 Fries">
+                        </div>
+                    </div>
+
+                    <div class="ie-actions">
+                        <button type="button" id="ie-delete-btn" class="ie-del-btn" onclick="deleteMenuItemFromEditor()">
+                            <i class="fa-solid fa-trash"></i> Delete
+                        </button>
+                        <button type="submit" class="ie-save-btn">
+                            <i class="fa-solid fa-check"></i> Save Price / Offer
+                        </button>
+                    </div>
+                </form>
+            </div>
+        `;
+        document.body.appendChild(overlay);
+        return overlay;
+    }
+
+    window.stepEditorPrice = function (delta) {
+        const inp = document.getElementById('ie-price');
+        if (!inp) return;
+        inp.value = Math.max(5, (Number(inp.value) || 0) + delta);
+    };
+
+    window.closeItemEditor = function () {
+        const overlay = document.getElementById('item-editor-overlay');
+        if (overlay) overlay.classList.remove('open');
+    };
+
+    window.openItemEditor = function (itemId = null) {
+        const overlay = ensureEditorModal();
+        const isEdit = itemId !== null;
+        const item = isEdit ? menuItems.find(m => String(m.id) === String(itemId)) : null;
+
+        document.getElementById('ie-modal-title').textContent = isEdit
+            ? `Edit Price: ${item ? item.name : 'Item'}`
+            : 'Create New Offer / Combo';
+        document.getElementById('ie-item-id').value = item ? item.id : '';
+        document.getElementById('ie-name').value = item ? item.name : '';
+
+        const catSelect = document.getElementById('ie-category');
+        if (item && item.category && !Array.from(catSelect.options).some(o => o.value === item.category)) {
+            const opt = document.createElement('option');
+            opt.value = item.category;
+            opt.textContent = item.category;
+            catSelect.appendChild(opt);
+        }
+        catSelect.value = item ? item.category : 'Offers & Combos';
+
+        document.getElementById('ie-offer-tag').value = item ? (item.offerTag || '') : 'COMBO DEAL';
+        document.getElementById('ie-price').value = item ? item.price : 199;
+        document.getElementById('ie-mrp').value = item && item.originalPrice ? item.originalPrice : '';
+        document.getElementById('ie-stock').value = item ? item.stock : 15;
+        document.getElementById('ie-desc').value = item ? (item.desc || item.description || '') : '';
+        document.getElementById('ie-delete-btn').style.display = isEdit ? 'inline-block' : 'none';
+
+        overlay.classList.add('open');
+    };
+
+    window.saveItemEditorForm = function (e) {
+        e.preventDefault();
+        const idVal = document.getElementById('ie-item-id').value;
+        const name = document.getElementById('ie-name').value.trim();
+        const category = document.getElementById('ie-category').value;
+        const offerTag = document.getElementById('ie-offer-tag').value;
+        const price = Number(document.getElementById('ie-price').value) || 0;
+        const mrp = Number(document.getElementById('ie-mrp').value) || 0;
+        const stock = Number(document.getElementById('ie-stock').value);
+        const desc = document.getElementById('ie-desc').value.trim();
+
+        if (idVal) {
+            const existing = menuItems.find(m => String(m.id) === String(idVal));
+            if (existing) {
+                existing.name = name;
+                existing.category = category;
+                existing.offerTag = offerTag;
+                existing.price = price;
+                existing.originalPrice = mrp > price ? mrp : 0;
+                existing.stock = stock;
+                existing.desc = desc;
+                existing.description = desc;
+            }
+        } else {
+            const newId = menuItems.reduce((max, m) => Math.max(max, Number(m.id) || 0), 0) + 1;
+            menuItems.push({
+                id: newId,
+                name: name,
+                category: category,
+                offerTag: offerTag,
+                price: price,
+                originalPrice: mrp > price ? mrp : 0,
+                stock: stock,
+                desc: desc || 'Special cafe combo offer',
+                description: desc || 'Special cafe combo offer',
+                icon: 'fa-solid fa-fire'
+            });
+        }
+
+        window.savePosData();
+        closeItemEditor();
+        if (typeof renderMenu === 'function') renderMenu(typeof currentCategory !== 'undefined' ? currentCategory : 'All');
+        if (typeof renderInventory === 'function') renderInventory();
+    };
+
+    window.deleteMenuItemFromEditor = function () {
+        const idVal = document.getElementById('ie-item-id').value;
+        if (!idVal) return;
+        const idx = menuItems.findIndex(m => String(m.id) === String(idVal));
+        if (idx !== -1) {
+            menuItems.splice(idx, 1);
+            window.savePosData();
+            closeItemEditor();
+            if (typeof renderMenu === 'function') renderMenu(typeof currentCategory !== 'undefined' ? currentCategory : 'All');
+            if (typeof renderInventory === 'function') renderInventory();
+        }
+    };
+
+    // 4. Inventory Table Enhancement ('- ₹Price +', 'Edit' & '+ New Offer / Combo')
+    function decorateInventoryTable() {
+        const invView = document.getElementById('inventory-view');
+        if (!invView || isDecorating) return;
+        isDecorating = true;
+
+        try {
+            const table = invView.querySelector('table');
+            if (table && !invView.querySelector('.inv-table-toolbar')) {
+                const toolbar = document.createElement('div');
+                toolbar.className = 'inv-table-toolbar';
+                toolbar.innerHTML = `
+                    <button type="button" class="add-combo-top-btn" onclick="openItemEditor(null)">
+                        <i class="fa-solid fa-fire"></i> + New Offer / Combo
+                    </button>
+                `;
+                table.parentElement.insertBefore(toolbar, table);
+            }
+
+            invView.querySelectorAll('tr').forEach(tr => {
+                if (tr.querySelector('th')) return;
+                const cells = tr.querySelectorAll('td');
+                if (cells.length < 3) return;
+
+                const rawName = cells[0].textContent.trim().toLowerCase();
+                const matched = menuItems.find(m => m.name.trim().toLowerCase() === rawName);
+                if (!matched) return;
+
+                const priceCell = cells[2];
+                if (!priceCell.dataset.priceEnhanced) {
+                    priceCell.dataset.priceEnhanced = 'true';
+                    priceCell.innerHTML = `
+                        <div class="inv-tbl-price-ctrl">
+                            <button type="button" class="inv-tbl-step" title="-₹10" onclick="quickAdjustItemPrice('${matched.id}', -10)">-</button>
+                            <span class="inv-tbl-val" title="Click to edit exact price" onclick="openItemEditor('${matched.id}')">₹${matched.price}</span>
+                            <button type="button" class="inv-tbl-step" title="+₹10" onclick="quickAdjustItemPrice('${matched.id}', 10)">+</button>
+                        </div>
+                    `;
+                }
+
+                const actionCell = cells[cells.length - 1];
+                if (!actionCell.querySelector('.inv-edit-btn')) {
+                    actionCell.style.display = 'flex';
+                    actionCell.style.alignItems = 'center';
+                    actionCell.style.gap = '8px';
+
+                    const editBtn = document.createElement('button');
+                    editBtn.type = 'button';
+                    editBtn.className = 'inv-edit-btn';
+                    editBtn.innerHTML = `<i class="fa-solid fa-pen"></i> Edit`;
+                    editBtn.onclick = (e) => {
+                        e.stopPropagation();
+                        openItemEditor(matched.id);
+                    };
+                    actionCell.appendChild(editBtn);
+                }
+            });
+        } finally {
+            isDecorating = false;
+        }
+    }
+
+    // 5. Customer Menu Offer Badges, Strike-through MRP & Offers Tab
+    function decorateCustomerMenu() {
+        const custView = document.getElementById('customer-view');
+        if (!custView || isDecorating) return;
+        isDecorating = true;
+
+        try {
+            const hasOffers = menuItems.some(m => m.category === 'Offers & Combos' || m.offerTag);
+            const allCatBtn = Array.from(custView.querySelectorAll('button')).find(b => b.textContent.trim() === 'All');
+            if (hasOffers && allCatBtn && allCatBtn.parentElement && !allCatBtn.parentElement.querySelector('[data-offer-tab]')) {
+                const offerTab = document.createElement('button');
+                offerTab.type = 'button';
+                offerTab.className = allCatBtn.className.replace('active', '').trim();
+                offerTab.setAttribute('data-offer-tab', 'true');
+                offerTab.innerHTML = `🔥 Offers & Combos`;
+                offerTab.onclick = function () {
+                    allCatBtn.parentElement.querySelectorAll('button').forEach(b => b.classList.remove('active'));
+                    offerTab.classList.add('active');
+                    if (typeof renderMenu === 'function') renderMenu('Offers & Combos');
+                };
+                allCatBtn.insertAdjacentElement('afterend', offerTab);
+            }
+
+            custView.querySelectorAll('h3, h4').forEach(titleEl => {
+                const card = titleEl.closest('div');
+                if (!card || card.dataset.offerDecorated) return;
+                const matched = menuItems.find(m => m.name.trim().toLowerCase() === titleEl.textContent.trim().toLowerCase());
+                if (!matched) return;
+
+                card.dataset.offerDecorated = 'true';
+
+                if (matched.offerTag) {
+                    const badge = document.createElement('div');
+                    badge.className = 'menu-offer-badge';
+                    badge.innerHTML = `<i class="fa-solid fa-tag"></i> ${matched.offerTag}`;
+                    titleEl.parentElement.insertBefore(badge, titleEl);
+                }
+
+                if (matched.originalPrice && matched.originalPrice > matched.price) {
+                    const walker = document.createTreeWalker(card, NodeFilter.SHOW_TEXT, null, false);
+                    let node;
+                    while ((node = walker.nextNode())) {
+                        if (node.nodeValue.includes(`₹${matched.price}`) && node.parentElement) {
+                            const mrpSpan = document.createElement('span');
+                            mrpSpan.className = 'menu-mrp-strike';
+                            mrpSpan.textContent = `₹${matched.originalPrice}`;
+                            node.parentElement.insertBefore(mrpSpan, node.parentElement.firstChild);
+                            break;
+                        }
+                    }
+                }
+            });
+        } finally {
+            isDecorating = false;
+        }
+    }
+
+    // 6. Auto-Sync on Table Render & Item Add
+    const invEl = document.getElementById('inventory-view');
+    if (invEl) {
+        new MutationObserver(() => decorateInventoryTable()).observe(invEl, { childList: true, subtree: true });
+    }
+    const custEl = document.getElementById('customer-view');
+    if (custEl) {
+        new MutationObserver(() => decorateCustomerMenu()).observe(custEl, { childList: true, subtree: true });
+    }
+
+    document.addEventListener('submit', function (e) {
+        if (e.target.closest('#inventory-view')) {
+            setTimeout(() => {
+                window.savePosData();
+                decorateInventoryTable();
+                decorateCustomerMenu();
+            }, 60);
+        }
+    });
+
+    setTimeout(() => {
+        syncSavedMenuForCurrentCafe();
+        decorateInventoryTable();
+        decorateCustomerMenu();
+    }, 100);
+})();
+/* ==========================================================================
+   PHASE 13: DAY-END SALES REPORT (CLEAN PRINT-READY PDF EXPORT)
+   ========================================================================== */
+(function () {
+    window.downloadDayEndPdfReport = function () {
+        const cafeId = sessionStorage.getItem('dinepulse_active_cafe_id') || 'dinepluspos';
+        const settings = JSON.parse(localStorage.getItem(`dinepulse_cp_settings_${cafeId}`) || '{}');
+        const cafeName = settings.cafeName || 'DinePlus POS';
+        const posBrand = settings.posBrand || 'DinePlus POS';
+        const address = settings.address || 'Ajarpura, Anand';
+        const phone = settings.phone || '';
+
+        const now = new Date();
+        const displayDate = now.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+        const displayTime = now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+
+        let totalRevenue = 0;
+        let cashRevenue = 0;
+        let upiRevenue = 0;
+        let completedCount = 0;
+
+        const orderRowsHtml = (orders || []).map(o => {
+            const amount = Number(o.total) || 0;
+            const status = (o.status || 'Pending').trim();
+            const payMode = (o.paymentMethod || o.paymentMode || o.payment || 'Cash').trim();
+
+            if (status.toLowerCase() === 'completed' || status.toLowerCase() === 'paid') {
+                completedCount++;
+                totalRevenue += amount;
+                if (payMode.toLowerCase().includes('upi') || payMode.toLowerCase().includes('online')) {
+                    upiRevenue += amount;
+                } else {
+                    cashRevenue += amount;
+                }
+            }
+
+            let itemsText = '';
+            if (Array.isArray(o.items)) {
+                itemsText = o.items.map(i => `${i.name} ×${i.qty || i.quantity || 1}`).join(', ');
+            } else if (typeof o.items === 'string') {
+                itemsText = o.items;
+            }
+
+            const badgeColor = status.toLowerCase() === 'completed' ? '#16a34a' : '#ea580c';
+
+            return `
+                <tr>
+                    <td><strong>#${o.id}</strong></td>
+                    <td>${o.time || o.timestamp || '-'}</td>
+                    <td>${o.table || 'Table 1'}</td>
+                    <td>${itemsText || '-'}</td>
+                    <td>${payMode}</td>
+                    <td style="color:${badgeColor}; font-weight:700;">${status}</td>
+                    <td style="text-align:right; font-weight:700;">₹${amount}</td>
+                </tr>
+            `;
+        }).join('');
+
+        const printWin = window.open('', '_blank', 'width=900,height=700');
+        if (!printWin) {
+            alert('Pop-up blocked! Browser ma pop-up allow karine fari click kar.');
+            return;
+        }
+
+        printWin.document.write(`
+            <!DOCTYPE html>
+            <html>
+            <head>
+                <title>${cafeName} - Day-End Sales Report (${displayDate})</title>
+                <style>
+                    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Arial, sans-serif; }
+                    body { padding: 28px; color: #0f172a; background: #ffffff; }
+                    .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 16px; margin-bottom: 20px; }
+                    .header h1 { font-size: 22px; color: #0f172a; margin-bottom: 4px; }
+                    .header p { font-size: 12px; color: #475569; line-height: 1.5; }
+                    .report-meta { text-align: right; }
+                    .report-tag { display: inline-block; background: #0f172a; color: #fff; font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 6px; margin-bottom: 6px; letter-spacing: 0.5px; }
+                    .summary-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-bottom: 22px; }
+                    .sum-box { border: 1px solid #cbd5e1; border-radius: 10px; padding: 12px; background: #f8fafc; }
+                    .sum-box span { display: block; font-size: 10px; font-weight: 700; color: #64748b; text-transform: uppercase; margin-bottom: 4px; }
+                    .sum-box strong { font-size: 17px; color: #0f172a; }
+                    .sum-box.highlight { background: #fff7ed; border-color: #fdba74; }
+                    .sum-box.highlight strong { color: #ea580c; }
+                    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+                    th { background: #0f172a; color: #ffffff; text-align: left; padding: 9px 10px; font-size: 11px; text-transform: uppercase; }
+                    td { padding: 9px 10px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
+                    tr:nth-child(even) td { background: #f8fafc; }
+                    .empty-msg { text-align: center; padding: 24px; color: #64748b; }
+                    .footer { margin-top: 28px; padding-top: 12px; border-top: 1px dashed #cbd5e1; display: flex; justify-content: space-between; font-size: 11px; color: #64748b; }
+                    @media print {
+                        body { padding: 12px; }
+                        @page { size: A4; margin: 12mm; }
+                    }
+                </style>
+            </head>
+            <body>
+                <div class="header">
+                    <div>
+                        <h1>${cafeName}</h1>
+                        <p>${address}${phone ? ` • Ph: ${phone}` : ''}<br>Outlet ID: <strong>${cafeId}</strong></p>
+                    </div>
+                    <div class="report-meta">
+                        <div class="report-tag">DAY-END SALES REPORT</div>
+                        <p>Date: <strong>${displayDate}</strong><br>Generated: ${displayTime}</p>
+                    </div>
+                </div>
+
+                <div class="summary-grid">
+                    <div class="sum-box"><span>Total Orders</span><strong>${(orders || []).length}</strong></div>
+                    <div class="sum-box"><span>Completed</span><strong>${completedCount}</strong></div>
+                    <div class="sum-box"><span>Cash Total</span><strong>₹${cashRevenue}</strong></div>
+                    <div class="sum-box"><span>UPI Total</span><strong>₹${upiRevenue}</strong></div>
+                    <div class="sum-box highlight"><span>Net Revenue</span><strong>₹${totalRevenue}</strong></div>
+                </div>
+
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Order</th>
+                            <th>Time</th>
+                            <th>Table</th>
+                            <th>Items Ordered</th>
+                            <th>Payment</th>
+                            <th>Status</th>
+                            <th style="text-align:right;">Amount</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${orderRowsHtml || '<tr><td colspan="7" class="empty-msg">No orders recorded today.</td></tr>'}
+                    </tbody>
+                </table>
+
+                <div class="footer">
+                    <span>Authorized Outlet Summary • ${cafeName}</span>
+                    <span>Powered by <strong>${posBrand}</strong></span>
+                </div>
+
+                <script>
+                    window.onload = function () {
+                        setTimeout(function () { window.print(); }, 250);
+                    };
+                <\/script>
+            </body>
+            </html>
+        `);
+        printWin.document.close();
+    };
+
+    // 1. Owner Dashboard filter bar baju ma 'Day-End PDF' button mukho
+    function injectDashboardPdfBtn() {
+        const filterBtn = document.querySelector('.dash-filter-btn');
+        if (!filterBtn || !filterBtn.parentElement || filterBtn.parentElement.querySelector('#dash-pdf-btn')) return;
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.id = 'dash-pdf-btn';
+        btn.className = 'dash-filter-btn';
+        btn.style.cssText = 'margin-left:auto; background:#0f172a; color:#ffffff; border-color:#0f172a;';
+        btn.innerHTML = `<i class="fa-solid fa-file-pdf"></i> Day-End PDF`;
+        btn.onclick = () => window.downloadDayEndPdfReport();
+        filterBtn.parentElement.appendChild(btn);
+    }
+
+    // 2. Top-Right Control Panel Dropdown ma pan PDF option mukho
+    new MutationObserver(() => {
+        injectDashboardPdfBtn();
+        const menu = document.getElementById('owner-dropdown-menu');
+        if (menu && !menu.querySelector('#dd-pdf-btn')) {
+            const logoutBtn = Array.from(menu.querySelectorAll('button')).find(b => b.textContent.includes('Logout'));
+            if (logoutBtn) {
+                const pdfDdBtn = document.createElement('button');
+                pdfDdBtn.type = 'button';
+                pdfDdBtn.id = 'dd-pdf-btn';
+                pdfDdBtn.className = 'owner-dd-item';
+                pdfDdBtn.innerHTML = `<span><i class="fa-solid fa-file-pdf" style="color:#dc2626;"></i> Save Day-End Report (PDF)</span>`;
+                pdfDdBtn.onclick = () => {
+                    if (typeof closeOwnerDropdown === 'function') closeOwnerDropdown();
+                    window.downloadDayEndPdfReport();
+                };
+                menu.insertBefore(pdfDdBtn, logoutBtn);
+            }
+        }
+    }).observe(document.body, { childList: true, subtree: true });
+
+    setTimeout(injectDashboardPdfBtn, 150);
+})();
+
+/* ==========================================================================
+   PHASE 14: FIREBASE REALTIME CLOUD SYNC (PHONE-TO-LAPTOP LIVE)
+   ========================================================================== */
+(function () {
+    if (typeof firebase === 'undefined') return;
+
+    const firebaseConfig = {
+        apiKey: "AIzaSyADwFAKCstErSGgcZTKr3kueHXwXF1gsZM",
+        authDomain: "dineplus-pos.firebaseapp.com",
+        databaseURL: "https://dineplus-pos-default-rtdb.asia-southeast1.firebasedatabase.app",
+        projectId: "dineplus-pos",
+        storageBucket: "dineplus-pos.firebasestorage.app",
+        messagingSenderId: "787235398584",
+        appId: "1:787235398584:web:8982fb66979aa210be654d"
+    };
+
+    if (!firebase.apps.length) {
+        firebase.initializeApp(firebaseConfig);
+    }
+
+    const db = firebase.database();
+    let activeListenerRef = null;
+    let isApplyingRemote = false;
+    let initialLoadDone = false;
+
+    function getCurrentCafeId() {
+        const params = new URLSearchParams(window.location.search);
+        return params.get('cafe') || sessionStorage.getItem('dinepulse_active_cafe_id') || '';
+    }
+
+    function playCloudBell() {
+        try {
+            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(880, ctx.currentTime);
+            osc.frequency.setValueAtTime(1174.66, ctx.currentTime + 0.12);
+            gain.gain.setValueAtTime(0.18, ctx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start();
+            osc.stop(ctx.currentTime + 0.45);
+        } catch (e) {}
+    }
+
+    function showLiveOrderToast(order) {
+        let toast = document.getElementById('live-cloud-toast');
+        if (!toast) {
+            toast = document.createElement('div');
+            toast.id = 'live-cloud-toast';
+            toast.style.cssText = 'position:fixed; top:76px; right:16px; background:#0f172a; color:#fff; padding:12px 16px; border-radius:12px; font-size:0.84rem; font-weight:700; z-index:9999; box-shadow:0 12px 28px rgba(15,23,42,0.35); border-left:4px solid #22c55e; display:flex; align-items:center; gap:10px; transition:0.25s;';
+            document.body.appendChild(toast);
+        }
+        toast.innerHTML = `<i class="fa-solid fa-bell" style="color:#f59e0b;"></i> <span>New Order #${order.id} • ${order.table || 'Table 1'} (₹${order.total})</span>`;
+        toast.style.opacity = '1';
+        clearTimeout(toast._timer);
+        toast._timer = setTimeout(() => { toast.style.opacity = '0'; }, 4000);
+    }
+
+    // 1. Push local POS state (Orders, Menu, Prices, Settings) to Firebase
+    function pushTenantStateToCloud(cafeId) {
+        if (!cafeId || isApplyingRemote) return;
+
+        const settings = JSON.parse(localStorage.getItem(`dinepulse_cp_settings_${cafeId}`) || 'null');
+        const payload = {
+            orders: Array.isArray(orders) ? orders : [],
+            orderCounter: typeof orderCounter !== 'undefined' ? orderCounter : 1,
+            menuItems: Array.isArray(menuItems) ? menuItems : [],
+            settings: settings,
+            updatedAt: Date.now()
+        };
+
+        db.ref(`tenants/${cafeId}`).update(payload).catch(err => console.warn('Cloud sync error:', err));
+    }
+
+    // 2. Listen to Realtime Updates from Firebase for Active Cafe
+    function attachTenantCloudListener(cafeId) {
+        if (!cafeId) return;
+        if (activeListenerRef) activeListenerRef.off();
+
+        initialLoadDone = false;
+        activeListenerRef = db.ref(`tenants/${cafeId}`);
+
+        activeListenerRef.on('value', snapshot => {
+            const data = snapshot.val();
+            if (!data) {
+                initialLoadDone = true;
+                pushTenantStateToCloud(cafeId);
+                return;
+            }
+
+            isApplyingRemote = true;
+            try {
+                // Sync Orders & Trigger Live Bell if a new order arrived from phone!
+                const remoteOrders = Array.isArray(data.orders) ? data.orders : [];
+                const prevMaxId = orders.reduce((m, o) => Math.max(m, Number(o.id) || 0), 0);
+                const newMaxId = remoteOrders.reduce((m, o) => Math.max(m, Number(o.id) || 0), 0);
+
+                orders.length = 0;
+                remoteOrders.forEach(o => orders.push(o));
+                if (typeof orderCounter !== 'undefined') {
+                    orderCounter = data.orderCounter || (newMaxId + 1);
+                }
+
+                // Sync Menu, Prices, Stock & Offers
+                if (Array.isArray(data.menuItems) && data.menuItems.length > 0) {
+                    menuItems.length = 0;
+                    data.menuItems.forEach(item => menuItems.push(item));
+                }
+
+                // Sync Branding & Store Settings
+                if (data.settings) {
+                    localStorage.setItem(`dinepulse_cp_settings_${cafeId}`, JSON.stringify(data.settings));
+                }
+
+                // Cache locally & re-render all views
+                localStorage.setItem(`dinepulse_pos_data_${cafeId}`, JSON.stringify({
+                    orders: orders,
+                    orderCounter: orderCounter,
+                    savedMenu: menuItems,
+                    stockMap: menuItems.reduce((acc, i) => { acc[i.id] = i.stock; return acc; }, {})
+                }));
+
+                if (typeof renderMenu === 'function') renderMenu(typeof currentCategory !== 'undefined' ? currentCategory : 'All');
+                if (typeof renderInventory === 'function') renderInventory();
+                if (typeof renderOwnerDashboard === 'function') renderOwnerDashboard('All');
+
+                if (initialLoadDone && newMaxId > prevMaxId) {
+                    const newest = remoteOrders.find(o => Number(o.id) === newMaxId);
+                    playCloudBell();
+                    if (newest && !new URLSearchParams(window.location.search).get('table')) {
+                        showLiveOrderToast(newest);
+                    }
+                }
+                initialLoadDone = true;
+            } finally {
+                isApplyingRemote = false;
+            }
+        });
+    }
+
+    // 3. Sync Multi-Cafe Accounts across devices
+    db.ref('cafeAccounts').on('value', snapshot => {
+        const cloudAccounts = snapshot.val();
+        if (!cloudAccounts) return;
+        const localAccounts = JSON.parse(localStorage.getItem('dinepulse_cafe_accounts_v1') || '{}');
+        localStorage.setItem('dinepulse_cafe_accounts_v1', JSON.stringify(Object.assign({}, localAccounts, cloudAccounts)));
+    });
+
+    // 4. Hook Save, Control Panel, Login & Reset Functions
+    const prevSavePos = window.savePosData;
+    window.savePosData = function () {
+        if (prevSavePos) prevSavePos();
+        const id = getCurrentCafeId();
+        if (id) pushTenantStateToCloud(id);
+    };
+
+    const prevSaveCp = window.saveDropdownControlPanel;
+    window.saveDropdownControlPanel = function () {
+        if (prevSaveCp) prevSaveCp();
+        const id = getCurrentCafeId();
+        if (id) pushTenantStateToCloud(id);
+    };
+
+    const prevReset = window.resetDashboard;
+    window.resetDashboard = function () {
+        if (prevReset) prevReset();
+        const id = getCurrentCafeId();
+        if (id) {
+            db.ref(`tenants/${id}`).remove().then(() => pushTenantStateToCloud(id));
+        }
+    };
+
+    const prevReg = window.handleCafeRegister;
+    window.handleCafeRegister = function (e) {
+        if (prevReg) prevReg(e);
+        const accounts = JSON.parse(localStorage.getItem('dinepulse_cafe_accounts_v1') || '{}');
+        db.ref('cafeAccounts').update(accounts);
+        const id = getCurrentCafeId();
+        if (id) attachTenantCloudListener(id);
+    };
+
+    const prevLogin = window.handleCafeLogin;
+    window.handleCafeLogin = function (e) {
+        if (prevLogin) prevLogin(e);
+        const id = getCurrentCafeId();
+        if (id) attachTenantCloudListener(id);
+    };
+
+    // Boot listener if already logged in or in QR Customer mode
+    const bootId = getCurrentCafeId();
+    if (bootId) {
+        attachTenantCloudListener(bootId);
+    }
+})();
+
+// પેજ લોડ થાય ત્યારે બધી આઈટમ્સ બતાવો
+renderMenu('All');
