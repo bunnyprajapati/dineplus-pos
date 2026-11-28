@@ -2419,5 +2419,455 @@ window.renderOwnerDashboard();
     }
 })();
 
+/* ==========================================================================
+   PHASE 15: AUTO DAILY RESET + MONTHLY & ITEM-WISE SALES ANALYTICS
+   ========================================================================== */
+(function () {
+    function getLocalDateStr(offsetDays = 0) {
+        const d = new Date();
+        d.setDate(d.getDate() + offsetDays);
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${y}-${m}-${day}`;
+    }
+
+    function getActiveCafeId() {
+        const params = new URLSearchParams(window.location.search);
+        return params.get('cafe') || sessionStorage.getItem('dinepulse_active_cafe_id') || '';
+    }
+
+    function getArchiveKey(cafeId) {
+        return `dinepulse_sales_archive_${cafeId}`;
+    }
+
+    function getBizDateKey(cafeId) {
+        return `dinepulse_biz_date_${cafeId}`;
+    }
+
+    function loadArchive(cafeId) {
+        try {
+            return JSON.parse(localStorage.getItem(getArchiveKey(cafeId)) || '[]');
+        } catch (e) {
+            return [];
+        }
+    }
+
+    function saveArchive(cafeId, list) {
+        localStorage.setItem(getArchiveKey(cafeId), JSON.stringify(list));
+    }
+
+    function normalizeOrderItems(items) {
+        if (Array.isArray(items)) {
+            return items.map(i => ({
+                name: i.name || 'Item',
+                qty: Number(i.qty || i.quantity || 1),
+                price: Number(i.price || 0)
+            }));
+        }
+        return [];
+    }
+
+    // Merge orders of a given date into persistent archive without duplicates
+    function archiveOrdersForDate(cafeId, dateStr, orderList) {
+        if (!cafeId || !dateStr || !Array.isArray(orderList)) return loadArchive(cafeId);
+        const monthStr = dateStr.slice(0, 7);
+        const current = loadArchive(cafeId).filter(entry => entry.date !== dateStr);
+
+        orderList.forEach(o => {
+            current.push({
+                uid: `${dateStr}_${o.id}`,
+                date: dateStr,
+                month: monthStr,
+                orderId: o.id,
+                time: o.time || o.timestamp || '',
+                table: o.table || 'Table 1',
+                items: normalizeOrderItems(o.items),
+                total: Number(o.total) || 0,
+                paymentMode: (o.paymentMethod || o.paymentMode || o.payment || 'Cash').trim(),
+                status: (o.status || 'Pending').trim()
+            });
+        });
+
+        saveArchive(cafeId, current);
+        return current;
+    }
+
+    function syncCloudArchiveAndDate(cafeId, bizDate, archiveList, resetOrdersFlag) {
+        if (!cafeId || typeof firebase === 'undefined' || !firebase.apps.length) return;
+        const payload = {
+            businessDate: bizDate,
+            salesArchive: archiveList
+        };
+        if (resetOrdersFlag) {
+            payload.orders = [];
+            payload.orderCounter = 1;
+        }
+        firebase.database().ref(`tenants/${cafeId}`).update(payload).catch(() => {});
+    }
+
+    function showResetBanner(prevDate) {
+        let toast = document.getElementById('daily-reset-toast');
+        if (!toast) {
+            toast = document.createElement('div');
+            toast.id = 'daily-reset-toast';
+            toast.style.cssText = 'position:fixed; bottom:20px; right:20px; background:#0f172a; color:#fff; padding:12px 18px; border-radius:12px; font-size:0.84rem; font-weight:700; z-index:9999; box-shadow:0 12px 28px rgba(15,23,42,0.35); border-left:4px solid #38bdf8;';
+            document.body.appendChild(toast);
+        }
+        toast.innerHTML = `<i class="fa-solid fa-rotate" style="color:#38bdf8; margin-right:6px;"></i> New Day Started! ${prevDate} sales saved to Monthly Report & counter reset to ₹0.`;
+        toast.style.opacity = '1';
+        clearTimeout(toast._t);
+        toast._t = setTimeout(() => { toast.style.opacity = '0'; }, 5500);
+    }
+
+    let rolloverLock = false;
+    function checkAndPerformDailyRollover(cafeId, cloudData) {
+        if (!cafeId || rolloverLock) return;
+        rolloverLock = true;
+        try {
+            const todayStr = getLocalDateStr(0);
+            const yesterdayStr = getLocalDateStr(-1);
+
+            if (cloudData && Array.isArray(cloudData.salesArchive)) {
+                const localArc = loadArchive(cafeId);
+                const map = new Map();
+                localArc.forEach(x => map.set(x.uid, x));
+                cloudData.salesArchive.forEach(x => map.set(x.uid, x));
+                saveArchive(cafeId, Array.from(map.values()));
+            }
+
+            const storedDate = (cloudData && cloudData.businessDate) || localStorage.getItem(getBizDateKey(cafeId)) || '';
+
+            if (storedDate && storedDate !== todayStr) {
+                const updatedArchive = archiveOrdersForDate(cafeId, storedDate, orders || []);
+                orders.length = 0;
+                if (typeof orderCounter !== 'undefined') orderCounter = 1;
+
+                localStorage.setItem(getBizDateKey(cafeId), todayStr);
+                localStorage.setItem(`dinepulse_pos_data_${cafeId}`, JSON.stringify({
+                    orders: [],
+                    orderCounter: 1,
+                    savedMenu: menuItems,
+                    stockMap: (menuItems || []).reduce((acc, i) => { acc[i.id] = i.stock; return acc; }, {})
+                }));
+
+                syncCloudArchiveAndDate(cafeId, todayStr, updatedArchive, true);
+                if (typeof renderOwnerDashboard === 'function') renderOwnerDashboard('All');
+                showResetBanner(storedDate);
+            } else if (!storedDate) {
+                let updatedArchive = loadArchive(cafeId);
+                let didReset = false;
+                if (Array.isArray(orders) && orders.length > 0) {
+                    updatedArchive = archiveOrdersForDate(cafeId, yesterdayStr, orders);
+                    orders.length = 0;
+                    if (typeof orderCounter !== 'undefined') orderCounter = 1;
+                    didReset = true;
+                    localStorage.setItem(`dinepulse_pos_data_${cafeId}`, JSON.stringify({
+                        orders: [],
+                        orderCounter: 1,
+                        savedMenu: menuItems,
+                        stockMap: (menuItems || []).reduce((acc, i) => { acc[i.id] = i.stock; return acc; }, {})
+                    }));
+                    if (typeof renderOwnerDashboard === 'function') renderOwnerDashboard('All');
+                    showResetBanner(yesterdayStr);
+                } else {
+                    updatedArchive = archiveOrdersForDate(cafeId, todayStr, []);
+                }
+                localStorage.setItem(getBizDateKey(cafeId), todayStr);
+                syncCloudArchiveAndDate(cafeId, todayStr, updatedArchive, didReset);
+            } else {
+                const updatedArchive = archiveOrdersForDate(cafeId, todayStr, orders || []);
+                localStorage.setItem(getBizDateKey(cafeId), todayStr);
+                syncCloudArchiveAndDate(cafeId, todayStr, updatedArchive, false);
+            }
+        } finally {
+            rolloverLock = false;
+        }
+    }
+
+    // Hook savePosData so today's live orders always stay synced in archive
+    const prevSavePos15 = window.savePosData;
+    window.savePosData = function () {
+        if (prevSavePos15) prevSavePos15();
+        const id = getActiveCafeId();
+        if (id) {
+            const todayStr = getLocalDateStr(0);
+            localStorage.setItem(getBizDateKey(id), todayStr);
+            const updatedArchive = archiveOrdersForDate(id, todayStr, orders || []);
+            syncCloudArchiveAndDate(id, todayStr, updatedArchive, false);
+        }
+    };
+
+    // Listen to Firebase tenant node for businessDate & salesArchive
+    function bindCloudRolloverWatcher(cafeId) {
+        if (!cafeId || typeof firebase === 'undefined' || !firebase.apps.length) return;
+        firebase.database().ref(`tenants/${cafeId}`).on('value', snap => {
+            const val = snap.val() || {};
+            setTimeout(() => checkAndPerformDailyRollover(cafeId, val), 250);
+        });
+    }
+
+    const prevLogin15 = window.handleCafeLogin;
+    window.handleCafeLogin = function (e) {
+        if (prevLogin15) prevLogin15(e);
+        const id = getActiveCafeId();
+        if (id) {
+            checkAndPerformDailyRollover(id, null);
+            bindCloudRolloverWatcher(id);
+        }
+    };
+
+    // Check every 30 seconds for 12:00 AM midnight rollover while tab is open
+    setInterval(() => {
+        const id = getActiveCafeId();
+        if (id) checkAndPerformDailyRollover(id, null);
+    }, 30000);
+
+    const initCafe = getActiveCafeId();
+    if (initCafe) {
+        setTimeout(() => {
+            checkAndPerformDailyRollover(initCafe, null);
+            bindCloudRolloverWatcher(initCafe);
+        }, 400);
+    }
+
+    /* ----------------------------------------------------------------------
+       MONTHLY & ITEM-WISE SALES ANALYTICS MODAL
+       ---------------------------------------------------------------------- */
+    window.openMonthlyAnalyticsModal = function () {
+        const cafeId = getActiveCafeId() || 'dinepluspos';
+        const todayStr = getLocalDateStr(0);
+        const currentMonth = todayStr.slice(0, 7);
+
+        // Ensure today's live orders are up to date in archive
+        const archive = archiveOrdersForDate(cafeId, todayStr, orders || []);
+
+        const monthSet = new Set([currentMonth]);
+        archive.forEach(r => { if (r.month) monthSet.add(r.month); });
+        const months = Array.from(monthSet).sort().reverse();
+
+        let modal = document.getElementById('monthly-analytics-modal');
+        if (!modal) {
+            modal = document.createElement('div');
+            modal.id = 'monthly-analytics-modal';
+            modal.style.cssText = 'position:fixed; inset:0; background:rgba(15,23,42,0.68); z-index:9998; display:flex; align-items:center; justify-content:center; padding:14px; backdrop-filter:blur(3px);';
+            document.body.appendChild(modal);
+        }
+
+        function formatMonthLabel(ym) {
+            const [y, m] = ym.split('-');
+            const dt = new Date(Number(y), Number(m) - 1, 1);
+            return dt.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+        }
+
+        function renderMonthContent(selectedMonth) {
+            const monthRecords = archive.filter(r => r.month === selectedMonth);
+
+            let totalSales = 0;
+            let cashSales = 0;
+            let upiSales = 0;
+            let completedOrders = 0;
+            let allOrdersCount = monthRecords.length;
+
+            const itemStats = {};
+            // Pre-populate all menu items so 0-sale items are also visible
+            (menuItems || []).forEach(m => {
+                itemStats[m.name] = {
+                    name: m.name,
+                    category: m.category || 'Menu',
+                    qty: 0,
+                    revenue: 0
+                };
+            });
+
+            const dailyMap = {};
+
+            monthRecords.forEach(r => {
+                const isPaid = r.status.toLowerCase() === 'completed' || r.status.toLowerCase() === 'paid';
+                const amt = Number(r.total) || 0;
+
+                if (!dailyMap[r.date]) dailyMap[r.date] = { date: r.date, orders: 0, revenue: 0 };
+                dailyMap[r.date].orders += 1;
+
+                if (isPaid) {
+                    completedOrders++;
+                    totalSales += amt;
+                    dailyMap[r.date].revenue += amt;
+                    if (r.paymentMode.toLowerCase().includes('upi') || r.paymentMode.toLowerCase().includes('online')) {
+                        upiSales += amt;
+                    } else {
+                        cashSales += amt;
+                    }
+                }
+
+                // Count item-wise demand across all valid orders (excluding cancelled)
+                if (r.status.toLowerCase() !== 'cancelled') {
+                    (r.items || []).forEach(it => {
+                        const key = it.name || 'Item';
+                        if (!itemStats[key]) {
+                            itemStats[key] = { name: key, category: 'Menu', qty: 0, revenue: 0 };
+                        }
+                        const q = Number(it.qty) || 1;
+                        itemStats[key].qty += q;
+                        itemStats[key].revenue += q * (Number(it.price) || 0);
+                    });
+                }
+            });
+
+            const sortedItems = Object.values(itemStats).sort((a, b) => b.qty - a.qty || b.revenue - a.revenue);
+            const maxQty = sortedItems.length > 0 ? Math.max(sortedItems[0].qty, 1) : 1;
+
+            const topItem = sortedItems.find(i => i.qty > 0);
+            const lowItem = [...sortedItems].reverse()[0];
+
+            const itemRowsHtml = sortedItems.map((it, idx) => {
+                const pct = Math.round((it.qty / maxQty) * 100);
+                let tagBg = '#f1f5f9', tagColor = '#475569', tagText = 'Normal';
+                if (it.qty === 0) {
+                    tagBg = '#fef2f2'; tagColor = '#dc2626'; tagText = 'No Sales';
+                } else if (idx === 0) {
+                    tagBg = '#dcfce7'; tagColor = '#15803d'; tagText = '🔥 Top Seller';
+                } else if (it.qty <= 2) {
+                    tagBg = '#fff7ed'; tagColor = '#ea580c'; tagText = 'Low Demand';
+                }
+
+                return `
+                    <tr>
+                        <td style="padding:10px 8px; border-bottom:1px solid #e2e8f0; font-weight:700; color:#0f172a;">
+                            ${it.name}
+                            <div style="font-size:11px; font-weight:500; color:#64748b;">${it.category}</div>
+                        </td>
+                        <td style="padding:10px 8px; border-bottom:1px solid #e2e8f0; width:34%;">
+                            <div style="display:flex; align-items:center; gap:8px;">
+                                <div style="flex:1; height:7px; background:#e2e8f0; border-radius:99px; overflow:hidden;">
+                                    <div style="width:${pct}%; height:100%; background:${it.qty === 0 ? '#ef4444' : '#f97316'};"></div>
+                                </div>
+                                <span style="font-weight:700; font-size:12px; min-width:36px;">${it.qty} sold</span>
+                            </div>
+                        </td>
+                        <td style="padding:10px 8px; border-bottom:1px solid #e2e8f0; text-align:right; font-weight:700;">₹${it.revenue}</td>
+                        <td style="padding:10px 8px; border-bottom:1px solid #e2e8f0; text-align:right;">
+                            <span style="background:${tagBg}; color:${tagColor}; padding:3px 8px; border-radius:99px; font-size:11px; font-weight:700;">${tagText}</span>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+
+            const dailyList = Object.values(dailyMap).sort((a, b) => b.date.localeCompare(a.date));
+            const dailyHtml = dailyList.length
+                ? dailyList.map(d => `<span style="display:inline-flex; align-items:center; gap:6px; background:#f8fafc; border:1px solid #e2e8f0; padding:5px 10px; border-radius:8px; font-size:12px;"><strong>${d.date.slice(8)}/${d.date.slice(5, 7)}:</strong> ₹${d.revenue} (${d.orders} ord)</span>`).join(' ')
+                : '<span style="font-size:12px; color:#64748b;">No daily records for this month yet.</span>';
+
+            modal.innerHTML = `
+                <div style="background:#ffffff; width:100%; max-width:860px; max-height:90vh; border-radius:18px; overflow:hidden; display:flex; flex-direction:column; box-shadow:0 24px 60px rgba(15,23,42,0.35);">
+                    <div style="padding:16px 20px; background:#0f172a; color:#fff; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+                        <div>
+                            <h3 style="margin:0; font-size:1.1rem;">📊 Monthly & Item-Wise Sales Analytics</h3>
+                            <p style="margin:2px 0 0; font-size:0.78rem; color:#94a3b8;">Track monthly revenue, bestsellers & slow-moving menu items</p>
+                        </div>
+                        <div style="display:flex; align-items:center; gap:10px;">
+                            <select id="analytics-month-select" style="padding:7px 12px; border-radius:8px; border:1px solid #334155; background:#1e293b; color:#fff; font-weight:700; font-size:0.85rem; cursor:pointer;">
+                                ${months.map(m => `<option value="${m}" ${m === selectedMonth ? 'selected' : ''}>${formatMonthLabel(m)}</option>`).join('')}
+                            </select>
+                            <button id="close-analytics-modal" style="background:#334155; color:#fff; border:none; width:34px; height:34px; border-radius:8px; font-size:1.1rem; cursor:pointer;">✕</button>
+                        </div>
+                    </div>
+
+                    <div style="padding:18px 20px; overflow-y:auto; display:flex; flex-direction:column; gap:16px;">
+                        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:10px;">
+                            <div style="background:#fff7ed; border:1px solid #fed7aa; padding:12px; border-radius:12px;">
+                                <div style="font-size:11px; font-weight:700; color:#9a3412; text-transform:uppercase;">Monthly Revenue</div>
+                                <div style="font-size:1.35rem; font-weight:800; color:#ea580c; margin-top:4px;">₹${totalSales}</div>
+                                <div style="font-size:11px; color:#7c2d12; margin-top:2px;">Cash: ₹${cashSales} • UPI: ₹${upiSales}</div>
+                            </div>
+                            <div style="background:#f8fafc; border:1px solid #e2e8f0; padding:12px; border-radius:12px;">
+                                <div style="font-size:11px; font-weight:700; color:#64748b; text-transform:uppercase;">Completed Orders</div>
+                                <div style="font-size:1.35rem; font-weight:800; color:#0f172a; margin-top:4px;">${completedOrders} <span style="font-size:12px; font-weight:600; color:#64748b;">/ ${allOrdersCount} total</span></div>
+                                <div style="font-size:11px; color:#64748b; margin-top:2px;">Avg Bill: ₹${completedOrders ? Math.round(totalSales / completedOrders) : 0}</div>
+                            </div>
+                            <div style="background:#f0fdf4; border:1px solid #bbf7d0; padding:12px; border-radius:12px;">
+                                <div style="font-size:11px; font-weight:700; color:#166534; text-transform:uppercase;">🔥 Highest Selling</div>
+                                <div style="font-size:0.98rem; font-weight:800; color:#15803d; margin-top:4px;">${topItem ? topItem.name : 'No sales yet'}</div>
+                                <div style="font-size:11px; color:#166534; margin-top:2px;">${topItem ? `${topItem.qty} units (₹${topItem.revenue})` : '-'}</div>
+                            </div>
+                            <div style="background:#fef2f2; border:1px solid #fecaca; padding:12px; border-radius:12px;">
+                                <div style="font-size:11px; font-weight:700; color:#991b1b; text-transform:uppercase;">📉 Lowest / Zero Selling</div>
+                                <div style="font-size:0.98rem; font-weight:800; color:#dc2626; margin-top:4px;">${lowItem ? lowItem.name : '-'}</div>
+                                <div style="font-size:11px; color:#991b1b; margin-top:2px;">${lowItem ? `${lowItem.qty} units sold` : '-'}</div>
+                            </div>
+                        </div>
+
+                        <div>
+                            <div style="font-size:12px; font-weight:700; color:#475569; margin-bottom:6px;">DATE-WISE SUMMARY (${formatMonthLabel(selectedMonth)})</div>
+                            <div style="display:flex; flex-wrap:wrap; gap:6px;">${dailyHtml}</div>
+                        </div>
+
+                        <div>
+                            <div style="font-size:12px; font-weight:700; color:#475569; margin-bottom:6px;">ITEM-WISE DEMAND RANKING (HIGH TO LOW)</div>
+                            <div style="border:1px solid #e2e8f0; border-radius:12px; overflow:hidden;">
+                                <table style="width:100%; border-collapse:collapse; font-size:13px;">
+                                    <thead>
+                                        <tr style="background:#f8fafc; text-align:left; font-size:11px; color:#64748b; text-transform:uppercase;">
+                                            <th style="padding:10px 8px; border-bottom:1px solid #e2e8f0;">Item Name</th>
+                                            <th style="padding:10px 8px; border-bottom:1px solid #e2e8f0;">Units Sold</th>
+                                            <th style="padding:10px 8px; border-bottom:1px solid #e2e8f0; text-align:right;">Revenue</th>
+                                            <th style="padding:10px 8px; border-bottom:1px solid #e2e8f0; text-align:right;">Demand</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        ${itemRowsHtml || '<tr><td colspan="4" style="padding:18px; text-align:center; color:#64748b;">No menu items found.</td></tr>'}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            modal.querySelector('#close-analytics-modal').onclick = () => modal.remove();
+            modal.onclick = e => { if (e.target === modal) modal.remove(); };
+            modal.querySelector('#analytics-month-select').onchange = e => renderMonthContent(e.target.value);
+        }
+
+        renderMonthContent(currentMonth);
+    };
+
+    // Inject 'Monthly Sales' button next to 'Day-End PDF' & inside Control Panel Dropdown
+    function injectMonthlyButtons() {
+        const pdfBtn = document.getElementById('dash-pdf-btn');
+        if (pdfBtn && pdfBtn.parentElement && !pdfBtn.parentElement.querySelector('#dash-monthly-btn')) {
+            const mBtn = document.createElement('button');
+            mBtn.type = 'button';
+            mBtn.id = 'dash-monthly-btn';
+            mBtn.className = 'dash-filter-btn';
+            mBtn.style.cssText = 'margin-left:auto; background:#ea580c; color:#ffffff; border-color:#ea580c;';
+            mBtn.innerHTML = `<i class="fa-solid fa-chart-column"></i> Monthly Sales`;
+            mBtn.onclick = () => window.openMonthlyAnalyticsModal();
+            pdfBtn.style.marginLeft = '8px';
+            pdfBtn.parentElement.insertBefore(mBtn, pdfBtn);
+        }
+
+        const menu = document.getElementById('owner-dropdown-menu');
+        if (menu && !menu.querySelector('#dd-monthly-btn')) {
+            const pdfDd = menu.querySelector('#dd-pdf-btn');
+            if (pdfDd) {
+                const mDdBtn = document.createElement('button');
+                mDdBtn.type = 'button';
+                mDdBtn.id = 'dd-monthly-btn';
+                mDdBtn.className = 'owner-dd-item';
+                mDdBtn.innerHTML = `<span><i class="fa-solid fa-chart-column" style="color:#ea580c;"></i> Monthly & Item-Wise Sales</span>`;
+                mDdBtn.onclick = () => {
+                    if (typeof closeOwnerDropdown === 'function') closeOwnerDropdown();
+                    window.openMonthlyAnalyticsModal();
+                };
+                menu.insertBefore(mDdBtn, pdfDd);
+            }
+        }
+    }
+
+    new MutationObserver(injectMonthlyButtons).observe(document.body, { childList: true, subtree: true });
+    setTimeout(injectMonthlyButtons, 250);
+})(); 
+
 // પેજ લોડ થાય ત્યારે બધી આઈટમ્સ બતાવો
 renderMenu('All');
