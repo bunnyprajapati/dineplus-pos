@@ -2870,10 +2870,9 @@ window.renderOwnerDashboard();
 })(); 
 
 /* ==========================================================================
-   PHASE 16: CUSTOMER LIVE ORDER TRACKER & ITEMIZED RECEIPT (PHONE VIEW)
+   PHASE 16 (UPDATED): 3-STEP CUSTOMER LIVE ORDER TRACKER (PLACED > PREPARING > READY)
    ========================================================================== */
 (function () {
-    // Inject clean scoped styles for Customer Live Tracker
     if (!document.getElementById('cust-tracker-styles')) {
         const style = document.createElement('style');
         style.id = 'cust-tracker-styles';
@@ -2925,7 +2924,6 @@ window.renderOwnerDashboard();
             .clt-badge-pending { background: #fef3c7; color: #b45309; }
             .clt-badge-preparing { background: #ffedd5; color: #c2410c; animation: cltPulse 1.5s infinite; }
             .clt-badge-ready { background: #dcfce7; color: #15803d; animation: cltPulse 1.5s infinite; }
-            .clt-badge-completed { background: #e0f2fe; color: #0369a1; }
             .clt-badge-cancelled { background: #fee2e2; color: #b91c1c; }
             @keyframes cltPulse {
                 0%, 100% { transform: scale(1); }
@@ -2933,14 +2931,11 @@ window.renderOwnerDashboard();
             }
             .clt-steps {
                 display: grid;
-                grid-template-columns: repeat(4, 1fr);
-                gap: 6px;
+                grid-template-columns: repeat(3, 1fr);
+                gap: 8px;
                 margin-bottom: 12px;
             }
-            .clt-step {
-                text-align: center;
-                position: relative;
-            }
+            .clt-step { text-align: center; }
             .clt-step-bar {
                 height: 6px;
                 border-radius: 99px;
@@ -2951,7 +2946,7 @@ window.renderOwnerDashboard();
             .clt-step.done .clt-step-bar { background: #22c55e; }
             .clt-step.active .clt-step-bar { background: #f97316; }
             .clt-step-label {
-                font-size: 0.7rem;
+                font-size: 0.74rem;
                 font-weight: 700;
                 color: #94a3b8;
             }
@@ -3041,20 +3036,10 @@ window.renderOwnerDashboard();
         };
     }
 
-    function getMyOrderIdsKey(cafeId) {
-        return `dinepulse_cust_my_orders_${cafeId}`;
-    }
-
-    function getDismissedKey(cafeId) {
-        return `dinepulse_cust_dismissed_${cafeId}`;
-    }
-
     function getMyOrderIds(cafeId) {
         try {
-            return JSON.parse(localStorage.getItem(getMyOrderIdsKey(cafeId)) || '[]');
-        } catch (e) {
-            return [];
-        }
+            return JSON.parse(localStorage.getItem(`dinepulse_cust_my_orders_${cafeId}`) || '[]');
+        } catch (e) { return []; }
     }
 
     function addMyOrderId(cafeId, orderId) {
@@ -3062,23 +3047,21 @@ window.renderOwnerDashboard();
         const list = getMyOrderIds(cafeId);
         if (!list.includes(String(orderId))) {
             list.push(String(orderId));
-            localStorage.setItem(getMyOrderIdsKey(cafeId), JSON.stringify(list.slice(-15)));
+            localStorage.setItem(`dinepulse_cust_my_orders_${cafeId}`, JSON.stringify(list.slice(-15)));
         }
     }
 
     function getDismissedIds(cafeId) {
         try {
-            return JSON.parse(localStorage.getItem(getDismissedKey(cafeId)) || '[]');
-        } catch (e) {
-            return [];
-        }
+            return JSON.parse(localStorage.getItem(`dinepulse_cust_dismissed_${cafeId}`) || '[]');
+        } catch (e) { return []; }
     }
 
     function dismissOrderCard(cafeId, orderId) {
         const list = getDismissedIds(cafeId);
         if (!list.includes(String(orderId))) {
             list.push(String(orderId));
-            localStorage.setItem(getDismissedKey(cafeId), JSON.stringify(list));
+            localStorage.setItem(`dinepulse_cust_dismissed_${cafeId}`, JSON.stringify(list));
         }
         renderCustomerLiveTracker();
     }
@@ -3111,11 +3094,9 @@ window.renderOwnerDashboard();
         const st = newStatus.toLowerCase();
         let text = `Order #${order.id} updated: ${newStatus}`;
         if (st.includes('prepar') || st.includes('cook')) {
-            text = `👨‍🍳 Order #${order.id}: Chef started preparing your food!`;
-        } else if (st.includes('ready')) {
-            text = `🔔 Order #${order.id} is READY! Serving shortly.`;
-        } else if (st.includes('complet') || st.includes('paid')) {
-            text = `✅ Order #${order.id} Completed. Thank you!`;
+            text = `👨‍🍳 Order #${order.id}: Chef started preparing your order!`;
+        } else if (st.includes('ready') || st.includes('complet') || st.includes('paid')) {
+            text = `🔔 Order #${order.id} is READY! Enjoy your meal.`;
         }
 
         banner.textContent = text;
@@ -3124,10 +3105,10 @@ window.renderOwnerDashboard();
         banner._t = setTimeout(() => { banner.style.display = 'none'; }, 4500);
     }
 
+    // 3-Step Logic: 1 = Placed, 2 = Preparing, 3 = Ready
     function getStepIndex(statusStr) {
         const s = (statusStr || 'pending').toLowerCase();
-        if (s.includes('complet') || s.includes('paid') || s.includes('served')) return 4;
-        if (s.includes('ready')) return 3;
+        if (s.includes('ready') || s.includes('complet') || s.includes('paid')) return 3;
         if (s.includes('prepar') || s.includes('cook') || s.includes('accept')) return 2;
         return 1;
     }
@@ -3136,7 +3117,6 @@ window.renderOwnerDashboard();
         const { cafeId, table } = getParams();
         if (!cafeId || !Array.isArray(orders)) return;
 
-        // Only show when Customer Menu is visible (or ?table= QR link is open)
         const menuGrid = document.getElementById('menu-grid');
         const isCustomerVisible = Boolean(table) || (menuGrid && menuGrid.offsetParent !== null);
         const existingWrap = document.getElementById('cust-live-tracker-wrap');
@@ -3149,7 +3129,6 @@ window.renderOwnerDashboard();
         const myIds = getMyOrderIds(cafeId);
         const dismissedIds = getDismissedIds(cafeId);
 
-        // Match orders placed from this phone OR active orders for this QR table
         const relevantOrders = orders.filter(o => {
             if (!o || o.id == null) return false;
             const idStr = String(o.id);
@@ -3167,7 +3146,6 @@ window.renderOwnerDashboard();
             return;
         }
 
-        // Find anchor point right above menu categories / grid
         let wrap = existingWrap;
         if (!wrap) {
             wrap = document.createElement('div');
@@ -3181,7 +3159,6 @@ window.renderOwnerDashboard();
         }
         wrap.style.display = 'block';
 
-        // Sort newest order first
         const sorted = [...relevantOrders].sort((a, b) => Number(b.id) - Number(a.id));
 
         wrap.innerHTML = sorted.map(order => {
@@ -3189,7 +3166,6 @@ window.renderOwnerDashboard();
             const rawStatus = (order.status || 'Pending').trim();
             const stLow = rawStatus.toLowerCase();
 
-            // Trigger sound/toast if status progressed since last render
             if (lastKnownStatusMap[idStr] && lastKnownStatusMap[idStr] !== rawStatus) {
                 notifyCustomerStatusChange(order, rawStatus);
             }
@@ -3197,7 +3173,7 @@ window.renderOwnerDashboard();
 
             const step = getStepIndex(rawStatus);
             let badgeClass = 'clt-badge-pending';
-            let badgeLabel = '⏳ Pending';
+            let badgeLabel = '⏳ Placed';
             let statusMsg = 'Order received! Waiting for kitchen to accept...';
             let msgClass = '';
 
@@ -3212,12 +3188,7 @@ window.renderOwnerDashboard();
             } else if (step === 3) {
                 badgeClass = 'clt-badge-ready';
                 badgeLabel = '🔔 Ready';
-                statusMsg = 'Your order is READY! Being served to your table shortly.';
-                msgClass = 'ready';
-            } else if (step === 4) {
-                badgeClass = 'clt-badge-completed';
-                badgeLabel = '✅ Completed';
-                statusMsg = 'Order served & completed. Hope you enjoyed your meal!';
+                statusMsg = 'Your order is READY! Serving shortly. 🎉';
                 msgClass = 'ready';
             }
 
@@ -3236,11 +3207,11 @@ window.renderOwnerDashboard();
             const noteText = order.note || order.notes || order.specialNote || '';
             const noteHtml = noteText ? `<div class="clt-note">📝 <strong>Your Note:</strong> ${noteText}</div>` : '';
 
-            const stepTitles = ['Placed', 'Preparing', 'Ready', 'Served'];
+            const stepTitles = ['Placed', 'Preparing', 'Ready'];
             const stepsHtml = stepTitles.map((lbl, idx) => {
                 const num = idx + 1;
                 let cls = '';
-                if (num < step || step === 4) cls = 'done';
+                if (num < step || step === 3) cls = 'done';
                 else if (num === step) cls = 'active';
                 return `
                     <div class="clt-step ${cls}">
@@ -3274,7 +3245,7 @@ window.renderOwnerDashboard();
                             <span>Total Bill</span>
                             <div style="display:flex; align-items:center; gap:10px;">
                                 <span style="color:#ea580c; font-size:1rem;">₹${order.total || 0}</span>
-                                ${(step === 4 || stLow.includes('cancel')) ? `<button type="button" class="clt-dismiss-btn" onclick="window._dismissCustTracker('${cafeId}', '${idStr}')">Done ✕</button>` : ''}
+                                ${(step === 3 || stLow.includes('cancel')) ? `<button type="button" class="clt-dismiss-btn" onclick="window._dismissCustTracker('${cafeId}', '${idStr}')">Done ✕</button>` : ''}
                             </div>
                         </div>
                     </div>
@@ -3285,7 +3256,6 @@ window.renderOwnerDashboard();
 
     window._dismissCustTracker = dismissOrderCard;
 
-    // Track newly placed orders from this device
     let knownOrderIdsSnapshot = new Set((Array.isArray(orders) ? orders : []).map(o => String(o.id)));
 
     const prevSavePos16 = window.savePosData;
@@ -3312,7 +3282,6 @@ window.renderOwnerDashboard();
         renderCustomerLiveTracker();
     };
 
-    // Listen directly to Firebase orders node for instant customer updates
     const { cafeId } = getParams();
     if (cafeId && typeof firebase !== 'undefined' && firebase.apps.length) {
         firebase.database().ref(`tenants/${cafeId}/orders`).on('value', () => {
@@ -3321,6 +3290,658 @@ window.renderOwnerDashboard();
     }
 
     setTimeout(renderCustomerLiveTracker, 500);
+})();
+
+/* ==========================================================================
+   PHASE 17: DINEPLUS DIGITAL E-INVOICE LINK + PDF VIEW + WHATSAPP SENDER
+   ========================================================================== */
+(function () {
+    const LIVE_BASE_URL = 'https://bunnyprajapati.github.io/dineplus-pos/';
+
+    function getCafeId17() {
+        const params = new URLSearchParams(window.location.search);
+        return params.get('cafe') || sessionStorage.getItem('dinepulse_active_cafe_id') || 'dinepluspos';
+    }
+
+    function getSettings17(cafeId) {
+        try {
+            return JSON.parse(localStorage.getItem(`dinepulse_cp_settings_${cafeId}`) || '{}') || {};
+        } catch (e) {
+            return {};
+        }
+    }
+
+    function getComplianceNumbers(cafeId) {
+        const settings = getSettings17(cafeId);
+        const fssaiInput = document.getElementById('cp-fssai-input');
+        const gstinInput = document.getElementById('cp-gstin-input');
+
+        const hasFssai = fssaiInput || Object.prototype.hasOwnProperty.call(settings, 'fssai');
+        const hasGstin = gstinInput || Object.prototype.hasOwnProperty.call(settings, 'gstin');
+
+        const fssaiVal = fssaiInput ? fssaiInput.value.trim() : (hasFssai ? (settings.fssai || '').trim() : '10726001000458');
+        const gstinVal = gstinInput ? gstinInput.value.trim().toUpperCase() : (hasGstin ? (settings.gstin || '').trim().toUpperCase() : '24AAFCK4821M1Z9');
+
+        return { fssai: fssaiVal, gstin: gstinVal };
+    }
+
+    // ======================================================================
+    // PART A: CUSTOMER OPENS DIGITAL E-INVOICE LINK (?cafe=...&bill=...)
+    // ======================================================================
+    function showInvoiceLoadingScreen(billNo) {
+        let overlay = document.getElementById('dp-public-invoice-overlay');
+        if (!overlay) {
+            overlay = document.createElement('div');
+            overlay.id = 'dp-public-invoice-overlay';
+            overlay.style.cssText = 'position:fixed; inset:0; background:#f1f5f9; z-index:2147483647; overflow-y:auto; padding:24px 14px 40px; font-family:system-ui,-apple-system,sans-serif;';
+            document.body.appendChild(overlay);
+        }
+        overlay.innerHTML = `
+            <div style="max-width:420px; margin:60px auto; background:#fff; border-radius:16px; padding:28px 20px; text-align:center; box-shadow:0 12px 32px rgba(15,23,42,0.08);">
+                <div style="font-size:28px; margin-bottom:8px;">🧾</div>
+                <div style="font-size:16px; font-weight:800; color:#0f172a;">Loading E-Invoice #${billNo}...</div>
+                <div style="font-size:12.5px; color:#64748b; margin-top:4px;">Fetching your digital receipt</div>
+            </div>
+        `;
+    }
+
+    function renderPublicInvoicePage(inv) {
+        if (!inv) return;
+
+        if (!document.getElementById('dp-inv-print-style')) {
+            const st = document.createElement('style');
+            st.id = 'dp-inv-print-style';
+            st.textContent = `
+                @media print {
+                    body * { visibility: hidden !important; }
+                    #dp-public-invoice-sheet, #dp-public-invoice-sheet * { visibility: visible !important; }
+                    #dp-public-invoice-sheet {
+                        position: fixed !important;
+                        left: 0 !important;
+                        top: 0 !important;
+                        width: 100% !important;
+                        box-shadow: none !important;
+                        border: none !important;
+                    }
+                    .dp-no-print { display: none !important; }
+                }
+            `;
+            document.head.appendChild(st);
+        }
+
+        const items = Array.isArray(inv.items) ? inv.items : [];
+        const itemsHtml = items.map(it => `
+            <tr>
+                <td style="padding:8px 4px; border-bottom:1px solid #f1f5f9; color:#0f172a; font-weight:600;">${it.name}</td>
+                <td style="padding:8px 4px; border-bottom:1px solid #f1f5f9; text-align:center; color:#475569;">${it.qty}</td>
+                <td style="padding:8px 4px; border-bottom:1px solid #f1f5f9; text-align:right; color:#475569;">₹${it.price}</td>
+                <td style="padding:8px 4px; border-bottom:1px solid #f1f5f9; text-align:right; font-weight:700; color:#0f172a;">₹${it.amount}</td>
+            </tr>
+        `).join('');
+
+        let overlay = document.getElementById('dp-public-invoice-overlay');
+        if (!overlay) {
+            overlay = document.createElement('div');
+            overlay.id = 'dp-public-invoice-overlay';
+            overlay.style.cssText = 'position:fixed; inset:0; background:#f1f5f9; z-index:2147483647; overflow-y:auto; padding:18px 14px 40px; font-family:system-ui,-apple-system,sans-serif;';
+            document.body.appendChild(overlay);
+        }
+
+        overlay.innerHTML = `
+            <div style="max-width:440px; margin:0 auto;">
+                <div class="dp-no-print" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+                    <span style="font-size:13px; font-weight:800; color:#0f172a;">🧾 Digital Tax Invoice</span>
+                    <button type="button" id="dp-inv-download-top" style="background:#ea580c; color:#fff; border:none; padding:8px 14px; border-radius:8px; font-size:12.5px; font-weight:700; cursor:pointer;">
+                        📄 Download / Save PDF
+                    </button>
+                </div>
+
+                <div id="dp-public-invoice-sheet" style="background:#ffffff; border-radius:16px; padding:22px 20px; box-shadow:0 12px 32px rgba(15,23,42,0.08); border:1px solid #e2e8f0;">
+                    <div style="text-align:center; border-bottom:1.5px dashed #cbd5e1; padding-bottom:14px; margin-bottom:14px;">
+                        <div style="display:inline-block; background:#fff7ed; color:#ea580c; font-size:10.5px; font-weight:800; padding:3px 10px; border-radius:99px; letter-spacing:0.5px; margin-bottom:6px;">TAX INVOICE</div>
+                        <div style="font-size:19px; font-weight:900; color:#0f172a; letter-spacing:0.3px;">${(inv.cafeName || 'DINEPLUS POS').toUpperCase()}</div>
+                        <div style="font-size:12.5px; color:#64748b; margin-top:3px;">${inv.cafeAddr || 'Ajarpura, Anand'}</div>
+                        <div style="font-size:12.5px; color:#64748b;">Ph: ${inv.cafePhone || '+91 97379 03340'}</div>
+                        ${inv.fssai ? `<div style="font-size:11.5px; color:#334155; font-weight:700; margin-top:5px;">FSSAI Lic: ${inv.fssai}</div>` : ''}
+                        ${inv.gstin ? `<div style="font-size:11.5px; color:#334155; font-weight:700;">GSTIN: ${inv.gstin}</div>` : ''}
+                    </div>
+
+                    <div style="display:flex; justify-content:space-between; font-size:12.5px; color:#475569; margin-bottom:12px; background:#f8fafc; padding:10px 12px; border-radius:10px;">
+                        <div>
+                            <div><strong>Bill No:</strong> #${inv.billNo || '1'}</div>
+                            <div style="margin-top:2px;"><strong>Table:</strong> ${inv.table || 'Table 1'}</div>
+                            ${inv.custName ? `<div style="margin-top:2px;"><strong>Customer:</strong> ${inv.custName}</div>` : ''}
+                        </div>
+                        <div style="text-align:right;">
+                            <div><strong>Date:</strong> ${inv.date || ''}</div>
+                            <div style="margin-top:2px;"><strong>Status:</strong> <span style="color:#16a34a; font-weight:800;">${inv.status || 'PAID'}</span></div>
+                        </div>
+                    </div>
+
+                    <table style="width:100%; border-collapse:collapse; font-size:13px; margin-bottom:12px;">
+                        <thead>
+                            <tr style="border-bottom:1.5px solid #e2e8f0; color:#64748b; font-size:11px; text-transform:uppercase;">
+                                <th style="padding:6px 4px; text-align:left;">Item</th>
+                                <th style="padding:6px 4px; text-align:center;">Qty</th>
+                                <th style="padding:6px 4px; text-align:right;">Rate</th>
+                                <th style="padding:6px 4px; text-align:right;">Amt</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${itemsHtml}
+                        </tbody>
+                    </table>
+
+                    <div style="border-top:1.5px dashed #cbd5e1; padding-top:10px; font-size:13px; color:#475569;">
+                        <div style="display:flex; justify-content:space-between; padding:3px 0;">
+                            <span>Subtotal</span>
+                            <span style="font-weight:600;">₹${inv.subtotal || inv.total || 0}</span>
+                        </div>
+                        <div style="display:flex; justify-content:space-between; padding:3px 0 8px;">
+                            <span>GST (5%)</span>
+                            <span style="font-weight:600;">₹${inv.gst || 0}</span>
+                        </div>
+                        <div style="display:flex; justify-content:space-between; padding:10px 0; border-top:1.5px solid #0f172a; font-size:16px; font-weight:900; color:#0f172a;">
+                            <span>GRAND TOTAL</span>
+                            <span style="color:#ea580c;">₹${inv.total || 0}</span>
+                        </div>
+                    </div>
+
+                    <div style="text-align:center; border-top:1px dashed #e2e8f0; padding-top:12px; margin-top:6px;">
+                        <div style="font-size:12.5px; font-weight:700; color:#334155;">Thank you for visiting! Come again ☕</div>
+                        <div style="font-size:10.5px; color:#94a3b8; margin-top:4px;">Powered by DinePlus POS • Klyntra Technologies</div>
+                    </div>
+                </div>
+
+                <div class="dp-no-print" style="display:flex; gap:10px; margin-top:14px;">
+                    <button type="button" id="dp-inv-download-btn" style="flex:1; background:#0f172a; color:#fff; border:none; padding:12px; border-radius:10px; font-weight:700; font-size:13.5px; cursor:pointer;">
+                        📄 Save as PDF / Print
+                    </button>
+                    <button type="button" id="dp-inv-menu-btn" style="background:#ffffff; color:#0f172a; border:1px solid #cbd5e1; padding:12px 14px; border-radius:10px; font-weight:700; font-size:13.5px; cursor:pointer;">
+                        Menu ➔
+                    </button>
+                </div>
+            </div>
+        `;
+
+        overlay.querySelector('#dp-inv-download-top').onclick = () => window.print();
+        overlay.querySelector('#dp-inv-download-btn').onclick = () => window.print();
+        overlay.querySelector('#dp-inv-menu-btn').onclick = () => {
+            const cleanUrl = `${window.location.origin}${window.location.pathname}?cafe=${encodeURIComponent(inv.cafeId || 'dinepluspos')}`;
+            window.location.href = cleanUrl;
+        };
+    }
+
+    async function loadAndShowPublicInvoice(cafeId, billNo) {
+        showInvoiceLoadingScreen(billNo);
+
+        // 1. Check localStorage first
+        try {
+            const localInv = JSON.parse(localStorage.getItem(`dinepulse_inv_${cafeId}_${billNo}`) || 'null');
+            if (localInv) {
+                renderPublicInvoicePage(localInv);
+                return;
+            }
+        } catch (e) {}
+
+        // 2. Fetch from Firebase (invoices -> live orders -> salesArchive)
+        if (typeof firebase !== 'undefined' && firebase.apps.length) {
+            try {
+                const invSnap = await firebase.database().ref(`tenants/${cafeId}/invoices/${billNo}`).once('value');
+                if (invSnap.exists()) {
+                    renderPublicInvoicePage(invSnap.val());
+                    return;
+                }
+
+                const tenantSnap = await firebase.database().ref(`tenants/${cafeId}`).once('value');
+                const tData = tenantSnap.val() || {};
+                const settings = tData.settings || getSettings17(cafeId);
+                const { fssai, gstin } = getComplianceNumbers(cafeId);
+
+                const liveOrder = (Array.isArray(tData.orders) ? tData.orders : []).find(o => String(o.id) === String(billNo));
+                const arcOrder = (Array.isArray(tData.salesArchive) ? tData.salesArchive : []).find(o => String(o.orderId) === String(billNo));
+                const found = liveOrder || arcOrder;
+
+                if (found) {
+                    const items = (Array.isArray(found.items) ? found.items : []).map(it => {
+                        const q = Number(it.qty || it.quantity || 1);
+                        const p = Number(it.price || 0);
+                        return { name: it.name || 'Item', qty: q, price: p, amount: q * p };
+                    });
+                    const total = Number(found.total) || 0;
+                    const subtotal = items.reduce((s, x) => s + x.amount, 0) || total;
+                    renderPublicInvoicePage({
+                        cafeId,
+                        cafeName: settings.cafeName || 'DINEPLUS POS',
+                        cafeAddr: settings.address || 'Ajarpura, Anand',
+                        cafePhone: settings.phone || '+91 97379 03340',
+                        fssai: settings.fssai || fssai,
+                        gstin: settings.gstin || gstin,
+                        billNo: billNo,
+                        table: found.table || 'Table 1',
+                        date: found.time || found.date || '',
+                        items,
+                        subtotal,
+                        gst: Math.max(0, total - subtotal),
+                        total,
+                        status: (found.status || 'PAID').toUpperCase()
+                    });
+                    return;
+                }
+            } catch (err) {}
+        }
+
+        const overlay = document.getElementById('dp-public-invoice-overlay');
+        if (overlay) {
+            overlay.innerHTML = `
+                <div style="max-width:400px; margin:60px auto; background:#fff; border-radius:16px; padding:24px; text-align:center;">
+                    <div style="font-size:16px; font-weight:800; color:#dc2626;">Invoice #${billNo} not found</div>
+                    <p style="font-size:13px; color:#64748b; margin:8px 0 16px;">Please ask the cafe counter to resend the bill link.</p>
+                    <button onclick="window.location.href='${window.location.pathname}?cafe=${cafeId}'" style="background:#0f172a; color:#fff; border:none; padding:10px 16px; border-radius:8px; font-weight:700; cursor:pointer;">Open Cafe Menu</button>
+                </div>
+            `;
+        }
+    }
+
+    const bootParams = new URLSearchParams(window.location.search);
+    const bootBillNo = bootParams.get('bill');
+    if (bootBillNo) {
+        const bootCafe = bootParams.get('cafe') || 'dinepluspos';
+        const runBoot = () => loadAndShowPublicInvoice(bootCafe, bootBillNo);
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', runBoot);
+        } else {
+            runBoot();
+        }
+    }
+
+    // ======================================================================
+    // PART B: CONTROL PANEL FSSAI, GSTIN & AUTO-WHATSAPP API SETTINGS
+    // ======================================================================
+    function injectLegalFieldsInControlPanel() {
+        const menu = document.getElementById('owner-dropdown-menu');
+        if (!menu || menu.querySelector('#cp-legal-box')) return;
+
+        const saveBtn = Array.from(menu.querySelectorAll('button')).find(b =>
+            (b.getAttribute('onclick') || '').includes('saveDropdownControlPanel') ||
+            b.textContent.toLowerCase().includes('save')
+        );
+        if (!saveBtn) return;
+
+        const cafeId = getCafeId17();
+        const settings = getSettings17(cafeId);
+        const { fssai, gstin } = getComplianceNumbers(cafeId);
+
+        const box = document.createElement('div');
+        box.id = 'cp-legal-box';
+        box.style.cssText = 'padding:8px 12px; border-top:1px solid #e2e8f0; display:flex; flex-direction:column; gap:7px; background:#f8fafc; margin:6px 0; border-radius:8px;';
+        box.innerHTML = `
+            <div style="font-size:11px; font-weight:800; color:#475569; text-transform:uppercase;">Tax Invoice &amp; WhatsApp</div>
+            <div>
+                <label style="display:block; font-size:11px; font-weight:700; color:#334155; margin-bottom:2px;">FSSAI License No.</label>
+                <input type="text" id="cp-fssai-input" value="${fssai}" placeholder="e.g. 10726001000458" maxlength="14"
+                    style="width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; font-size:12px;">
+            </div>
+            <div>
+                <label style="display:block; font-size:11px; font-weight:700; color:#334155; margin-bottom:2px;">GSTIN Number (Optional)</label>
+                <input type="text" id="cp-gstin-input" value="${gstin}" placeholder="e.g. 24AAFCK4821M1Z9" maxlength="15"
+                    style="width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; font-size:12px; text-transform:uppercase;">
+            </div>
+            <div>
+                <label style="display:block; font-size:11px; font-weight:700; color:#15803d; margin-bottom:2px;">Auto-WhatsApp API URL (Optional)</label>
+                <input type="url" id="cp-wa-api-input" value="${settings.waApiUrl || ''}" placeholder="Interakt / AiSensy Webhook URL"
+                    style="width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid #86efac; border-radius:6px; font-size:11.5px;">
+            </div>
+        `;
+        saveBtn.parentElement.insertBefore(box, saveBtn);
+    }
+
+    if (!window._dpCpHooked17) {
+        window._dpCpHooked17 = true;
+        const prevSaveCp = window.saveDropdownControlPanel;
+        window.saveDropdownControlPanel = function () {
+            if (prevSaveCp) prevSaveCp();
+            const cafeId = getCafeId17();
+            const fssaiEl = document.getElementById('cp-fssai-input');
+            const gstinEl = document.getElementById('cp-gstin-input');
+            const apiEl = document.getElementById('cp-wa-api-input');
+            if (cafeId && (fssaiEl || gstinEl || apiEl)) {
+                const settings = getSettings17(cafeId);
+                if (fssaiEl) settings.fssai = fssaiEl.value.trim();
+                if (gstinEl) settings.gstin = gstinEl.value.trim().toUpperCase();
+                if (apiEl) settings.waApiUrl = apiEl.value.trim();
+                localStorage.setItem(`dinepulse_cp_settings_${cafeId}`, JSON.stringify(settings));
+                if (typeof firebase !== 'undefined' && firebase.apps.length) {
+                    firebase.database().ref(`tenants/${cafeId}/settings`).update(settings).catch(() => {});
+                }
+            }
+        };
+    }
+
+    // ======================================================================
+    // PART C: OWNER TAX INVOICE MODAL + ORIGINAL DINEPLUS WHATSAPP E-RECEIPT
+    // ======================================================================
+    function extractInvoiceFromModal(modalCard, receiptBox, custName) {
+        const cafeId = getCafeId17();
+        const { fssai, gstin } = getComplianceNumbers(cafeId);
+        const lines = receiptBox ? receiptBox.innerText.split('\n').map(l => l.trim()).filter(Boolean) : [];
+
+        const cafeName = lines[0] || 'DINEPLUS POS';
+        const cafeAddr = lines[1] || 'Ajarpura, Anand';
+        const phLine = lines.find(l => l.startsWith('Ph:')) || 'Ph: +91 97379 03340';
+        const cafePhone = phLine.replace(/^Ph:\s*/i, '');
+        const dateLine = lines.find(l => /\d{2}\/\d{2}\/\d{4}/.test(l)) || new Date().toLocaleString('en-IN');
+
+        const headerText = Array.from(modalCard.querySelectorAll('h1,h2,h3,h4,div')).find(el =>
+            el.children.length === 0 && el.textContent.trim().startsWith('Bill #')
+        )?.textContent?.trim() || '';
+
+        const billMatch = headerText.match(/Bill\s*#(\d+)/i) || receiptBox?.innerText.match(/Order:\s*#(\d+)/i);
+        const billNo = billMatch ? billMatch[1] : '1';
+        const tableMatch = headerText.match(/(Table\s*\w+)/i) || receiptBox?.innerText.match(/(Table\s*\w+)/i);
+        const table = tableMatch ? tableMatch[1] : 'Table 1';
+
+        const matchedOrder = (Array.isArray(orders) ? orders : []).find(o => String(o.id) === String(billNo));
+        let items = [];
+        if (matchedOrder && Array.isArray(matchedOrder.items)) {
+            items = matchedOrder.items.map(it => {
+                const q = Number(it.qty || it.quantity || 1);
+                const p = Number(it.price || 0);
+                return { name: it.name || 'Item', qty: q, price: p, amount: q * p };
+            });
+        } else {
+            lines.forEach(l => {
+                const m = l.match(/^(\d+)x\s+(.+?)\s+₹(\d+)/i);
+                if (m) {
+                    const q = Number(m[1]);
+                    const amt = Number(m[3]);
+                    items.push({ name: m[2], qty: q, price: Math.round(amt / Math.max(q, 1)), amount: amt });
+                }
+            });
+        }
+
+        const totalMatch = receiptBox?.innerText.match(/GRAND TOTAL\s*₹?(\d+)/i);
+        const subMatch = receiptBox?.innerText.match(/Subtotal\s*₹?(\d+)/i);
+        const gstMatch = receiptBox?.innerText.match(/GST\s*\([^)]+\)\s*₹?(\d+)/i);
+        const statusMatch = receiptBox?.innerText.match(/Status:\s*(.+)/i);
+
+        const total = totalMatch ? Number(totalMatch[1]) : (matchedOrder ? Number(matchedOrder.total) : 0);
+        const subtotal = subMatch ? Number(subMatch[1]) : total;
+        const gst = gstMatch ? Number(gstMatch[1]) : Math.max(0, total - subtotal);
+        const status = statusMatch ? statusMatch[1].trim() : 'PAID';
+
+        return {
+            cafeId,
+            cafeName,
+            cafeAddr,
+            cafePhone,
+            fssai,
+            gstin,
+            billNo,
+            table,
+            date: dateLine,
+            custName: (custName || '').trim(),
+            items,
+            subtotal,
+            gst,
+            total,
+            status
+        };
+    }
+
+    async function saveInvoiceAndGetShortLink(invObj) {
+        localStorage.setItem(`dinepulse_inv_${invObj.cafeId}_${invObj.billNo}`, JSON.stringify(invObj));
+        if (typeof firebase !== 'undefined' && firebase.apps.length) {
+            try {
+                await Promise.race([
+                    firebase.database().ref(`tenants/${invObj.cafeId}/invoices/${invObj.billNo}`).set(invObj),
+                    new Promise(res => setTimeout(res, 1500))
+                ]);
+            } catch (e) {}
+        }
+        const base = window.location.hostname.includes('github.io')
+            ? `${window.location.origin}${window.location.pathname}`
+            : LIVE_BASE_URL;
+        return `${base}?cafe=${encodeURIComponent(invObj.cafeId)}&bill=${encodeURIComponent(invObj.billNo)}`;
+    }
+
+    // Original DinePlus POS Digital E-Receipt Format
+    function buildDinePlusWhatsAppMessage(invObj, shortLink) {
+        const greet = invObj.custName ? `Hi *${invObj.custName}* 👋,` : `Hello 👋,`;
+        return [
+            `🧾 *E-Receipt | ${invObj.cafeName}*`,
+            `${greet} your digital bill for *Order #${invObj.billNo}* (${invObj.table}) is ready.`,
+            ``,
+            `• *Payable Total:* ₹${invObj.total}`,
+            `• *Date & Time:* ${invObj.date}`,
+            `• *Download Tax Invoice (PDF):*`,
+            `${shortLink}`,
+            ``,
+            `Thank you for dining with us! ☕`,
+            `_Digital Billing by DinePlus POS_`
+        ].join('\n');
+    }
+
+    function enhanceOpenTaxInvoice() {
+        const printBtn = Array.from(document.querySelectorAll('button')).find(b =>
+            b.offsetParent !== null && b.textContent.toLowerCase().includes('print thermal bill')
+        );
+        if (!printBtn) return;
+
+        const modalCard = printBtn.closest('[class*="modal"]') || printBtn.parentElement?.parentElement;
+        if (!modalCard) return;
+
+        const headerEl = Array.from(modalCard.querySelectorAll('h1,h2,h3,h4,div')).find(el =>
+            el.children.length === 0 && el.textContent.trim().startsWith('Bill #')
+        );
+        const currentBillTag = headerEl ? headerEl.textContent.trim() : '';
+
+        if (currentBillTag && modalCard.dataset.activeBillTag !== currentBillTag) {
+            modalCard.dataset.activeBillTag = currentBillTag;
+            const oldName = modalCard.querySelector('#dp-wa-cust-name');
+            const oldPhone = modalCard.querySelector('#dp-wa-phone-input');
+            const oldErr = modalCard.querySelector('#dp-wa-err');
+            const oldPanel = modalCard.querySelector('#dp-wa-sender-panel');
+            if (oldName) oldName.value = '';
+            if (oldPhone) oldPhone.value = '';
+            if (oldErr) oldErr.textContent = '';
+            if (oldPanel) oldPanel.style.display = 'none';
+        }
+
+        const receiptBox = Array.from(modalCard.querySelectorAll('div')).find(d =>
+            d !== modalCard &&
+            d.textContent.includes('GRAND TOTAL') &&
+            d.textContent.includes('Subtotal') &&
+            !d.contains(printBtn)
+        );
+
+        if (receiptBox) {
+            Array.from(receiptBox.querySelectorAll('*')).forEach(el => {
+                if (el.children.length === 0 && el.textContent.trim() === 'Powered by DinePlus POS') {
+                    el.textContent = 'Powered by Klyntra Technologies';
+                }
+            });
+
+            const { fssai, gstin } = getComplianceNumbers(getCafeId17());
+            let legalDiv = receiptBox.querySelector('.dp-invoice-legal');
+
+            if (!legalDiv) {
+                const allNodes = Array.from(receiptBox.querySelectorAll('div, p, span, small'));
+                const phLeaf = allNodes.find(el =>
+                    el.textContent.includes('Ph:') &&
+                    !Array.from(el.children).some(c => c.textContent.includes('Ph:'))
+                );
+
+                legalDiv = document.createElement('div');
+                legalDiv.className = 'dp-invoice-legal';
+                legalDiv.style.cssText = 'font-size:11.5px; color:#334155; font-weight:600; margin:4px 0; line-height:1.45; text-align:center;';
+
+                if (phLeaf) {
+                    phLeaf.insertAdjacentElement('afterend', legalDiv);
+                } else {
+                    receiptBox.insertBefore(legalDiv, receiptBox.firstChild);
+                }
+            }
+
+            const lines = [];
+            if (fssai) lines.push(`FSSAI Lic: ${fssai}`);
+            if (gstin) lines.push(`GSTIN: ${gstin}`);
+            const nextHtml = lines.join('<br>');
+
+            if (legalDiv.innerHTML !== nextHtml) legalDiv.innerHTML = nextHtml;
+            const nextDisp = lines.length ? 'block' : 'none';
+            if (legalDiv.style.display !== nextDisp) legalDiv.style.display = nextDisp;
+        }
+
+        if (modalCard.querySelector('#dp-wa-bill-btn')) return;
+
+        const btnRow = document.createElement('div');
+        btnRow.style.cssText = 'display:flex; gap:8px; width:100%; margin-top:10px;';
+
+        printBtn.style.flex = '1';
+        printBtn.style.margin = '0';
+        printBtn.style.fontSize = '0.84rem';
+        printBtn.style.padding = '11px 10px';
+
+        const waBtn = document.createElement('button');
+        waBtn.type = 'button';
+        waBtn.id = 'dp-wa-bill-btn';
+        waBtn.innerHTML = `<i class="fa-brands fa-whatsapp" style="font-size:1.05rem;"></i> WhatsApp Bill`;
+        waBtn.style.cssText = 'flex:1; background:#16a34a; color:#ffffff; border:none; border-radius:12px; font-weight:700; font-size:0.84rem; padding:11px 10px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:6px; box-shadow:0 4px 12px rgba(22,163,74,0.28);';
+
+        const waPanel = document.createElement('div');
+        waPanel.id = 'dp-wa-sender-panel';
+        waPanel.style.cssText = 'display:none; background:#f0fdf4; border:1px solid #bbf7d0; border-radius:12px; padding:10px 12px; margin-top:10px; text-align:left;';
+        waPanel.innerHTML = `
+            <div style="font-size:11.5px; font-weight:800; color:#166534; margin-bottom:6px;">
+                📲 Send Digital E-Receipt on WhatsApp
+            </div>
+            <input type="text" id="dp-wa-cust-name" autocomplete="off" placeholder="Customer Name (Optional, e.g. Yash)"
+                style="width:100%; box-sizing:border-box; padding:7px 10px; border:1px solid #86efac; border-radius:8px; font-size:12.5px; margin-bottom:6px; outline:none;">
+            <div style="display:flex; gap:6px; align-items:center;">
+                <span style="background:#dcfce7; color:#15803d; font-weight:800; font-size:12.5px; padding:8px 9px; border-radius:8px; border:1px solid #86efac;">+91</span>
+                <input type="tel" id="dp-wa-phone-input" autocomplete="off" maxlength="10" placeholder="10-digit WhatsApp no."
+                    style="flex:1; min-width:0; padding:8px 10px; border:1px solid #86efac; border-radius:8px; font-size:13px; font-weight:600; outline:none;">
+                <button type="button" id="dp-wa-send-now"
+                    style="background:#16a34a; color:#fff; border:none; padding:8px 12px; border-radius:8px; font-weight:700; font-size:12.5px; cursor:pointer; white-space:nowrap;">
+                    Send ➔
+                </button>
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-top:7px;">
+                <span id="dp-wa-err" style="font-size:11px; color:#dc2626; font-weight:600;"></span>
+                <button type="button" id="dp-wa-pick-contact"
+                    style="background:none; border:none; color:#15803d; font-size:11.5px; font-weight:700; text-decoration:underline; cursor:pointer; padding:0;">
+                    Select contact in WhatsApp ↗
+                </button>
+            </div>
+        `;
+
+        printBtn.parentElement.insertBefore(waPanel, printBtn);
+        printBtn.parentElement.insertBefore(btnRow, printBtn);
+        btnRow.appendChild(printBtn);
+        btnRow.appendChild(waBtn);
+
+        waBtn.onclick = () => {
+            const isHidden = waPanel.style.display === 'none';
+            waPanel.style.display = isHidden ? 'block' : 'none';
+            if (isHidden) waPanel.querySelector('#dp-wa-cust-name')?.focus();
+        };
+
+        waPanel.querySelector('#dp-wa-send-now').onclick = async () => {
+            const inp = waPanel.querySelector('#dp-wa-phone-input');
+            const nameInp = waPanel.querySelector('#dp-wa-cust-name');
+            const err = waPanel.querySelector('#dp-wa-err');
+            const sendBtn = waPanel.querySelector('#dp-wa-send-now');
+            const digits = (inp.value || '').replace(/\D/g, '');
+
+            if (digits.length !== 10) {
+                err.style.color = '#dc2626';
+                err.textContent = 'Enter valid 10-digit mobile number';
+                return;
+            }
+            err.textContent = '';
+
+            const orig = sendBtn.textContent;
+            sendBtn.disabled = true;
+            sendBtn.textContent = 'Wait...';
+
+            const invObj = extractInvoiceFromModal(modalCard, receiptBox, nameInp?.value);
+            const shortLink = await saveInvoiceAndGetShortLink(invObj);
+            const text = buildDinePlusWhatsAppMessage(invObj, shortLink);
+
+            const settings = getSettings17(invObj.cafeId);
+            const apiUrl = (settings.waApiUrl || '').trim();
+
+            if (apiUrl) {
+                try {
+                    await fetch(apiUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ phone: `91${digits}`, mobile: digits, message: text, invoice: invObj })
+                    });
+                    err.style.color = '#15803d';
+                    err.textContent = '✅ Digital E-Receipt sent via API!';
+                    inp.value = '';
+                    if (nameInp) nameInp.value = '';
+                } catch (e) {
+                    err.style.color = '#dc2626';
+                    err.textContent = 'API error — check Webhook URL';
+                } finally {
+                    sendBtn.disabled = false;
+                    sendBtn.textContent = orig;
+                }
+                return;
+            }
+
+            sendBtn.disabled = false;
+            sendBtn.textContent = orig;
+            window.open(`https://wa.me/91${digits}?text=${encodeURIComponent(text)}`, '_blank');
+        };
+
+        waPanel.querySelector('#dp-wa-pick-contact').onclick = async () => {
+            const nameInp = waPanel.querySelector('#dp-wa-cust-name');
+            const invObj = extractInvoiceFromModal(modalCard, receiptBox, nameInp?.value);
+            const shortLink = await saveInvoiceAndGetShortLink(invObj);
+            const text = buildDinePlusWhatsAppMessage(invObj, shortLink);
+            window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`, '_blank');
+        };
+    }
+
+    function injectCustBillButtons() {
+        document.querySelectorAll('.clt-card').forEach(card => {
+            if (card.querySelector('.clt-ebill-btn')) return;
+            const orderId = card.getAttribute('data-order-id');
+            const footerRight = card.querySelector('.clt-footer > div');
+            if (orderId && footerRight) {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'clt-ebill-btn';
+                btn.innerHTML = '🧾 Invoice';
+                btn.style.cssText = 'background:#fff7ed; color:#ea580c; border:1px solid #fdba74; padding:4px 9px; border-radius:7px; font-size:0.74rem; font-weight:800; cursor:pointer;';
+                btn.onclick = () => loadAndShowPublicInvoice(getCafeId17(), orderId);
+                footerRight.insertBefore(btn, footerRight.firstChild);
+            }
+        });
+    }
+
+    let isUpdatingDom = false;
+    new MutationObserver(() => {
+        if (isUpdatingDom) return;
+        isUpdatingDom = true;
+        try {
+            injectLegalFieldsInControlPanel();
+            enhanceOpenTaxInvoice();
+            injectCustBillButtons();
+        } finally {
+            isUpdatingDom = false;
+        }
+    }).observe(document.body, { childList: true, subtree: true });
+
+    setTimeout(() => {
+        injectLegalFieldsInControlPanel();
+        enhanceOpenTaxInvoice();
+        injectCustBillButtons();
+    }, 300);
 })();
 
 // પેજ લોડ થાય ત્યારે બધી આઈટમ્સ બતાવો
