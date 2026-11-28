@@ -2869,5 +2869,459 @@ window.renderOwnerDashboard();
     setTimeout(injectMonthlyButtons, 250);
 })(); 
 
+/* ==========================================================================
+   PHASE 16: CUSTOMER LIVE ORDER TRACKER & ITEMIZED RECEIPT (PHONE VIEW)
+   ========================================================================== */
+(function () {
+    // Inject clean scoped styles for Customer Live Tracker
+    if (!document.getElementById('cust-tracker-styles')) {
+        const style = document.createElement('style');
+        style.id = 'cust-tracker-styles';
+        style.textContent = `
+            #cust-live-tracker-wrap {
+                max-width: 960px;
+                margin: 12px auto 16px;
+                padding: 0 14px;
+            }
+            .clt-card {
+                background: #ffffff;
+                border: 1.5px solid #fed7aa;
+                border-radius: 16px;
+                padding: 14px 16px;
+                margin-bottom: 12px;
+                box-shadow: 0 10px 26px rgba(234, 88, 12, 0.10);
+                animation: cltFadeIn 0.3s ease;
+            }
+            @keyframes cltFadeIn {
+                from { opacity: 0; transform: translateY(-6px); }
+                to { opacity: 1; transform: translateY(0); }
+            }
+            .clt-header {
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                gap: 8px;
+                flex-wrap: wrap;
+                border-bottom: 1px dashed #e2e8f0;
+                padding-bottom: 10px;
+                margin-bottom: 12px;
+            }
+            .clt-title {
+                font-size: 0.96rem;
+                font-weight: 800;
+                color: #0f172a;
+                display: flex;
+                align-items: center;
+                gap: 8px;
+            }
+            .clt-badge {
+                padding: 4px 10px;
+                border-radius: 999px;
+                font-size: 0.74rem;
+                font-weight: 800;
+                letter-spacing: 0.3px;
+                text-transform: uppercase;
+            }
+            .clt-badge-pending { background: #fef3c7; color: #b45309; }
+            .clt-badge-preparing { background: #ffedd5; color: #c2410c; animation: cltPulse 1.5s infinite; }
+            .clt-badge-ready { background: #dcfce7; color: #15803d; animation: cltPulse 1.5s infinite; }
+            .clt-badge-completed { background: #e0f2fe; color: #0369a1; }
+            .clt-badge-cancelled { background: #fee2e2; color: #b91c1c; }
+            @keyframes cltPulse {
+                0%, 100% { transform: scale(1); }
+                50% { transform: scale(1.04); }
+            }
+            .clt-steps {
+                display: grid;
+                grid-template-columns: repeat(4, 1fr);
+                gap: 6px;
+                margin-bottom: 12px;
+            }
+            .clt-step {
+                text-align: center;
+                position: relative;
+            }
+            .clt-step-bar {
+                height: 6px;
+                border-radius: 99px;
+                background: #e2e8f0;
+                margin-bottom: 5px;
+                transition: background 0.3s ease;
+            }
+            .clt-step.done .clt-step-bar { background: #22c55e; }
+            .clt-step.active .clt-step-bar { background: #f97316; }
+            .clt-step-label {
+                font-size: 0.7rem;
+                font-weight: 700;
+                color: #94a3b8;
+            }
+            .clt-step.done .clt-step-label { color: #15803d; }
+            .clt-step.active .clt-step-label { color: #ea580c; }
+            .clt-status-msg {
+                background: #fff7ed;
+                border-left: 3.5px solid #f97316;
+                padding: 8px 12px;
+                border-radius: 8px;
+                font-size: 0.82rem;
+                font-weight: 700;
+                color: #9a3412;
+                margin-bottom: 12px;
+            }
+            .clt-status-msg.ready {
+                background: #f0fdf4;
+                border-left-color: #22c55e;
+                color: #166534;
+            }
+            .clt-items-box {
+                background: #f8fafc;
+                border: 1px solid #e2e8f0;
+                border-radius: 10px;
+                padding: 10px 12px;
+            }
+            .clt-items-title {
+                font-size: 0.72rem;
+                font-weight: 800;
+                color: #64748b;
+                text-transform: uppercase;
+                margin-bottom: 6px;
+                display: flex;
+                justify-content: space-between;
+            }
+            .clt-item-row {
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                font-size: 0.84rem;
+                color: #1e293b;
+                padding: 4px 0;
+                border-bottom: 1px solid #f1f5f9;
+            }
+            .clt-item-row:last-child { border-bottom: none; }
+            .clt-note {
+                margin-top: 6px;
+                font-size: 0.76rem;
+                color: #b45309;
+                background: #fefce8;
+                padding: 5px 8px;
+                border-radius: 6px;
+                border: 1px dashed #fde047;
+            }
+            .clt-footer {
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                margin-top: 10px;
+                padding-top: 8px;
+                border-top: 1px solid #e2e8f0;
+                font-weight: 800;
+                font-size: 0.92rem;
+                color: #0f172a;
+            }
+            .clt-dismiss-btn {
+                background: #0f172a;
+                color: #fff;
+                border: none;
+                padding: 5px 12px;
+                border-radius: 8px;
+                font-size: 0.76rem;
+                font-weight: 700;
+                cursor: pointer;
+            }
+        `;
+        document.head.appendChild(style);
+    }
+
+    const lastKnownStatusMap = {};
+
+    function getParams() {
+        const p = new URLSearchParams(window.location.search);
+        return {
+            cafeId: p.get('cafe') || sessionStorage.getItem('dinepulse_active_cafe_id') || '',
+            table: p.get('table') || ''
+        };
+    }
+
+    function getMyOrderIdsKey(cafeId) {
+        return `dinepulse_cust_my_orders_${cafeId}`;
+    }
+
+    function getDismissedKey(cafeId) {
+        return `dinepulse_cust_dismissed_${cafeId}`;
+    }
+
+    function getMyOrderIds(cafeId) {
+        try {
+            return JSON.parse(localStorage.getItem(getMyOrderIdsKey(cafeId)) || '[]');
+        } catch (e) {
+            return [];
+        }
+    }
+
+    function addMyOrderId(cafeId, orderId) {
+        if (!cafeId || orderId == null) return;
+        const list = getMyOrderIds(cafeId);
+        if (!list.includes(String(orderId))) {
+            list.push(String(orderId));
+            localStorage.setItem(getMyOrderIdsKey(cafeId), JSON.stringify(list.slice(-15)));
+        }
+    }
+
+    function getDismissedIds(cafeId) {
+        try {
+            return JSON.parse(localStorage.getItem(getDismissedKey(cafeId)) || '[]');
+        } catch (e) {
+            return [];
+        }
+    }
+
+    function dismissOrderCard(cafeId, orderId) {
+        const list = getDismissedIds(cafeId);
+        if (!list.includes(String(orderId))) {
+            list.push(String(orderId));
+            localStorage.setItem(getDismissedKey(cafeId), JSON.stringify(list));
+        }
+        renderCustomerLiveTracker();
+    }
+
+    function notifyCustomerStatusChange(order, newStatus) {
+        try {
+            if (navigator.vibrate) navigator.vibrate([120, 60, 120]);
+            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(660, ctx.currentTime);
+            osc.frequency.setValueAtTime(880, ctx.currentTime + 0.14);
+            gain.gain.setValueAtTime(0.15, ctx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.4);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start();
+            osc.stop(ctx.currentTime + 0.4);
+        } catch (e) {}
+
+        let banner = document.getElementById('cust-status-toast');
+        if (!banner) {
+            banner = document.createElement('div');
+            banner.id = 'cust-status-toast';
+            banner.style.cssText = 'position:fixed; top:14px; left:50%; transform:translateX(-50%); background:#0f172a; color:#fff; padding:11px 16px; border-radius:12px; font-size:0.84rem; font-weight:700; z-index:10000; box-shadow:0 12px 30px rgba(0,0,0,0.3); border-bottom:3px solid #22c55e; width:max-content; max-width:92vw; text-align:center;';
+            document.body.appendChild(banner);
+        }
+
+        const st = newStatus.toLowerCase();
+        let text = `Order #${order.id} updated: ${newStatus}`;
+        if (st.includes('prepar') || st.includes('cook')) {
+            text = `👨‍🍳 Order #${order.id}: Chef started preparing your food!`;
+        } else if (st.includes('ready')) {
+            text = `🔔 Order #${order.id} is READY! Serving shortly.`;
+        } else if (st.includes('complet') || st.includes('paid')) {
+            text = `✅ Order #${order.id} Completed. Thank you!`;
+        }
+
+        banner.textContent = text;
+        banner.style.display = 'block';
+        clearTimeout(banner._t);
+        banner._t = setTimeout(() => { banner.style.display = 'none'; }, 4500);
+    }
+
+    function getStepIndex(statusStr) {
+        const s = (statusStr || 'pending').toLowerCase();
+        if (s.includes('complet') || s.includes('paid') || s.includes('served')) return 4;
+        if (s.includes('ready')) return 3;
+        if (s.includes('prepar') || s.includes('cook') || s.includes('accept')) return 2;
+        return 1;
+    }
+
+    function renderCustomerLiveTracker() {
+        const { cafeId, table } = getParams();
+        if (!cafeId || !Array.isArray(orders)) return;
+
+        // Only show when Customer Menu is visible (or ?table= QR link is open)
+        const menuGrid = document.getElementById('menu-grid');
+        const isCustomerVisible = Boolean(table) || (menuGrid && menuGrid.offsetParent !== null);
+        const existingWrap = document.getElementById('cust-live-tracker-wrap');
+
+        if (!isCustomerVisible) {
+            if (existingWrap) existingWrap.style.display = 'none';
+            return;
+        }
+
+        const myIds = getMyOrderIds(cafeId);
+        const dismissedIds = getDismissedIds(cafeId);
+
+        // Match orders placed from this phone OR active orders for this QR table
+        const relevantOrders = orders.filter(o => {
+            if (!o || o.id == null) return false;
+            const idStr = String(o.id);
+            if (dismissedIds.includes(idStr)) return false;
+
+            const isMine = myIds.includes(idStr);
+            const sameTable = table && (o.table || '').toLowerCase().trim() === table.toLowerCase().trim();
+            const isActiveStatus = !['completed', 'paid', 'cancelled'].includes((o.status || '').toLowerCase());
+
+            return isMine || (sameTable && isActiveStatus);
+        });
+
+        if (relevantOrders.length === 0) {
+            if (existingWrap) existingWrap.remove();
+            return;
+        }
+
+        // Find anchor point right above menu categories / grid
+        let wrap = existingWrap;
+        if (!wrap) {
+            wrap = document.createElement('div');
+            wrap.id = 'cust-live-tracker-wrap';
+            const catBar = document.querySelector('.category-tabs') || document.querySelector('.menu-categories') || menuGrid;
+            if (catBar && catBar.parentElement) {
+                catBar.parentElement.insertBefore(wrap, catBar);
+            } else {
+                document.body.prepend(wrap);
+            }
+        }
+        wrap.style.display = 'block';
+
+        // Sort newest order first
+        const sorted = [...relevantOrders].sort((a, b) => Number(b.id) - Number(a.id));
+
+        wrap.innerHTML = sorted.map(order => {
+            const idStr = String(order.id);
+            const rawStatus = (order.status || 'Pending').trim();
+            const stLow = rawStatus.toLowerCase();
+
+            // Trigger sound/toast if status progressed since last render
+            if (lastKnownStatusMap[idStr] && lastKnownStatusMap[idStr] !== rawStatus) {
+                notifyCustomerStatusChange(order, rawStatus);
+            }
+            lastKnownStatusMap[idStr] = rawStatus;
+
+            const step = getStepIndex(rawStatus);
+            let badgeClass = 'clt-badge-pending';
+            let badgeLabel = '⏳ Pending';
+            let statusMsg = 'Order received! Waiting for kitchen to accept...';
+            let msgClass = '';
+
+            if (stLow.includes('cancel')) {
+                badgeClass = 'clt-badge-cancelled';
+                badgeLabel = '✕ Cancelled';
+                statusMsg = 'This order was cancelled by the cafe.';
+            } else if (step === 2) {
+                badgeClass = 'clt-badge-preparing';
+                badgeLabel = '👨‍🍳 Preparing';
+                statusMsg = 'Chef is freshly preparing your order right now! 🔥';
+            } else if (step === 3) {
+                badgeClass = 'clt-badge-ready';
+                badgeLabel = '🔔 Ready';
+                statusMsg = 'Your order is READY! Being served to your table shortly.';
+                msgClass = 'ready';
+            } else if (step === 4) {
+                badgeClass = 'clt-badge-completed';
+                badgeLabel = '✅ Completed';
+                statusMsg = 'Order served & completed. Hope you enjoyed your meal!';
+                msgClass = 'ready';
+            }
+
+            const itemsList = Array.isArray(order.items) ? order.items : [];
+            const itemsHtml = itemsList.map(it => {
+                const qty = Number(it.qty || it.quantity || 1);
+                const price = Number(it.price || 0);
+                return `
+                    <div class="clt-item-row">
+                        <span><strong>${qty}x</strong> ${it.name || 'Item'}</span>
+                        <span>₹${qty * price}</span>
+                    </div>
+                `;
+            }).join('');
+
+            const noteText = order.note || order.notes || order.specialNote || '';
+            const noteHtml = noteText ? `<div class="clt-note">📝 <strong>Your Note:</strong> ${noteText}</div>` : '';
+
+            const stepTitles = ['Placed', 'Preparing', 'Ready', 'Served'];
+            const stepsHtml = stepTitles.map((lbl, idx) => {
+                const num = idx + 1;
+                let cls = '';
+                if (num < step || step === 4) cls = 'done';
+                else if (num === step) cls = 'active';
+                return `
+                    <div class="clt-step ${cls}">
+                        <div class="clt-step-bar"></div>
+                        <div class="clt-step-label">${lbl}</div>
+                    </div>
+                `;
+            }).join('');
+
+            return `
+                <div class="clt-card" data-order-id="${idStr}">
+                    <div class="clt-header">
+                        <div class="clt-title">
+                            <span>🧾 Live Order #${order.id}</span>
+                            <span style="font-size:0.78rem; color:#64748b; font-weight:600;">• ${order.table || table || 'Table'}</span>
+                        </div>
+                        <span class="clt-badge ${badgeClass}">${badgeLabel}</span>
+                    </div>
+
+                    ${!stLow.includes('cancel') ? `<div class="clt-steps">${stepsHtml}</div>` : ''}
+                    <div class="clt-status-msg ${msgClass}">${statusMsg}</div>
+
+                    <div class="clt-items-box">
+                        <div class="clt-items-title">
+                            <span>Ordered Items (${itemsList.length})</span>
+                            <span>${order.time || ''}</span>
+                        </div>
+                        ${itemsHtml || '<div class="clt-item-row"><span>Order items synced</span></div>'}
+                        ${noteHtml}
+                        <div class="clt-footer">
+                            <span>Total Bill</span>
+                            <div style="display:flex; align-items:center; gap:10px;">
+                                <span style="color:#ea580c; font-size:1rem;">₹${order.total || 0}</span>
+                                ${(step === 4 || stLow.includes('cancel')) ? `<button type="button" class="clt-dismiss-btn" onclick="window._dismissCustTracker('${cafeId}', '${idStr}')">Done ✕</button>` : ''}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    window._dismissCustTracker = dismissOrderCard;
+
+    // Track newly placed orders from this device
+    let knownOrderIdsSnapshot = new Set((Array.isArray(orders) ? orders : []).map(o => String(o.id)));
+
+    const prevSavePos16 = window.savePosData;
+    window.savePosData = function () {
+        const { cafeId } = getParams();
+        if (cafeId && Array.isArray(orders)) {
+            orders.forEach(o => {
+                if (o && o.id != null && !knownOrderIdsSnapshot.has(String(o.id))) {
+                    addMyOrderId(cafeId, o.id);
+                }
+            });
+            knownOrderIdsSnapshot = new Set(orders.map(o => String(o.id)));
+        }
+        if (prevSavePos16) prevSavePos16();
+        setTimeout(renderCustomerLiveTracker, 100);
+    };
+
+    const prevRenderMenu16 = window.renderMenu;
+    window.renderMenu = function (cat) {
+        if (prevRenderMenu16) prevRenderMenu16(cat);
+        if (Array.isArray(orders)) {
+            knownOrderIdsSnapshot = new Set(orders.map(o => String(o.id)));
+        }
+        renderCustomerLiveTracker();
+    };
+
+    // Listen directly to Firebase orders node for instant customer updates
+    const { cafeId } = getParams();
+    if (cafeId && typeof firebase !== 'undefined' && firebase.apps.length) {
+        firebase.database().ref(`tenants/${cafeId}/orders`).on('value', () => {
+            setTimeout(renderCustomerLiveTracker, 150);
+        });
+    }
+
+    setTimeout(renderCustomerLiveTracker, 500);
+})();
+
 // પેજ લોડ થાય ત્યારે બધી આઈટમ્સ બતાવો
 renderMenu('All');

@@ -2064,6 +2064,195 @@
     cursor: pointer;
 }
 
+/* ==========================================================================
+   DINEPLUS POS - FOOTER STYLES (PURE CSS)
+   ========================================================================== */
+.dp-footer {
+    background: #0f172a;
+    color: #cbd5e1;
+    margin-top: 48px;
+    border-top: 3px solid #ea580c;
+    font-family: inherit;
+}
+
+.dp-footer-container {
+    max-width: 1140px;
+    margin: 0 auto;
+    padding: 36px 20px 28px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 28px;
+}
+
+.dp-footer-logo {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 12px;
+}
+
+.dp-logo-icon {
+    width: 36px;
+    height: 36px;
+    background: #ea580c;
+    color: #ffffff;
+    border-radius: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1rem;
+}
+
+.dp-logo-text {
+    font-size: 1.25rem;
+    font-weight: 800;
+    color: #ffffff;
+    letter-spacing: 0.2px;
+}
+
+.dp-logo-text span {
+    color: #f97316;
+}
+
+.dp-footer-desc {
+    font-size: 0.85rem;
+    line-height: 1.6;
+    color: #94a3b8;
+    margin: 0 0 14px;
+}
+
+.dp-status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: #1e293b;
+    border: 1px solid #334155;
+    padding: 6px 12px;
+    border-radius: 999px;
+    font-size: 0.76rem;
+    font-weight: 700;
+    color: #e2e8f0;
+}
+
+.dp-live-dot {
+    width: 8px;
+    height: 8px;
+    background: #22c55e;
+    border-radius: 50%;
+    box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.25);
+}
+
+.dp-footer-col h4 {
+    color: #ffffff;
+    font-size: 0.95rem;
+    font-weight: 700;
+    margin: 0 0 14px;
+    position: relative;
+    padding-bottom: 8px;
+}
+
+.dp-footer-col h4::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: 32px;
+    height: 2.5px;
+    background: #f97316;
+    border-radius: 99px;
+}
+
+.dp-footer-links,
+.dp-footer-nav {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    font-size: 0.84rem;
+    color: #94a3b8;
+}
+
+.dp-footer-links li {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+}
+
+.dp-footer-links li i {
+    color: #f97316;
+    width: 16px;
+    text-align: center;
+}
+
+.dp-footer-nav a {
+    color: #cbd5e1;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 600;
+    transition: color 0.2s ease, transform 0.2s ease;
+}
+
+.dp-footer-nav a:hover {
+    color: #f97316;
+    transform: translateX(3px);
+}
+
+.dp-demo-tag {
+    margin-top: 16px;
+    font-size: 0.8rem;
+    color: #94a3b8;
+    background: #1e293b;
+    padding: 8px 12px;
+    border-radius: 8px;
+    border-left: 3px solid #f97316;
+}
+
+.dp-demo-tag strong {
+    color: #ffffff;
+}
+
+.dp-footer-bottom {
+    border-top: 1px solid #1e293b;
+    padding: 16px 20px;
+    text-align: center;
+    font-size: 0.8rem;
+    color: #94a3b8;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    max-width: 1140px;
+    margin: 0 auto;
+    gap: 8px;
+}
+
+.dp-footer-bottom p {
+    margin: 0;
+}
+
+.dp-footer-bottom strong {
+    color: #ffffff;
+}
+
+.dp-footer-sub {
+    color: #64748b;
+    font-size: 0.76rem;
+}
+
+@media (max-width: 640px) {
+    .dp-footer {
+        padding-bottom: 72px; /* Space so mobile bottom cart bar doesn't cover copyright */
+    }
+    .dp-footer-bottom {
+        justify-content: center;
+        text-align: center;
+    }
+}
+
 /* ---mobile responsive--- */
 @media (max-width: 768px) {
     .navbar{
@@ -2208,5 +2397,74 @@
     /* Login Screen Compact Fit */
     .auth-card {
         padding: 22px 18px;
+    }
+
+    .dp-footer {
+        margin-top: 32px;
+        padding-bottom: 92px; /* Niche sticky Cart bar aave to copyright na dhankay */
+    }
+
+    .dp-footer-container {
+        padding: 22px 16px 18px;
+        grid-template-columns: 1fr 1fr; /* Banne columns baju-baju ma compact dekhashe */
+        gap: 18px 12px;
+    }
+
+    .dp-footer-brand {
+        grid-column: 1 / -1; /* Brand logo ane description upar full width ma */
+        border-bottom: 1px solid #1e293b;
+        padding-bottom: 14px;
+    }
+
+    .dp-logo-icon {
+        width: 30px;
+        height: 30px;
+        font-size: 0.85rem;
+    }
+
+    .dp-logo-text {
+        font-size: 1.08rem;
+    }
+
+    .dp-footer-desc {
+        font-size: 0.78rem;
+        line-height: 1.5;
+        margin-bottom: 10px;
+    }
+
+    .dp-status-pill {
+        font-size: 0.7rem;
+        padding: 4px 10px;
+    }
+
+    .dp-footer-col h4 {
+        font-size: 0.84rem;
+        margin-bottom: 10px;
+        padding-bottom: 6px;
+    }
+
+    .dp-footer-links,
+    .dp-footer-nav {
+        gap: 8px;
+        font-size: 0.76rem;
+    }
+
+    .dp-demo-tag {
+        margin-top: 12px;
+        font-size: 0.72rem;
+        padding: 6px 9px;
+    }
+
+    .dp-footer-bottom {
+        padding: 14px 16px;
+        flex-direction: column;
+        justify-content: center;
+        text-align: center;
+        font-size: 0.74rem;
+        gap: 4px;
+    }
+
+    .dp-footer-sub {
+        font-size: 0.7rem;
     }
 }
