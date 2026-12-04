@@ -13,7 +13,13 @@
 
     <!-- ---navbar--- -->
 <nav class="navbar">
-    <div class="logo"><i class="fas fa-mug-hot"></i>DinePlus POS</div>
+    <div class="dp-brand-wrap">
+    <img src="/accest/Icon.webp" alt="DinePlus POS" class="dp-nav-logo-img">
+    <span class="dp-brand-text">
+        <span class="dp-dine">Dine</span><span class="dp-plus">Plus</span>
+        <span class="dp-pos-badge">POS</span>
+    </span>
+</div>
     <div class="nav-buttons">
         <button class="nav-btn active" onclick="switchTab('customer-view', this)"><i class="fas fa-user"></i> Customer Menu</button>
         <button class="nav-btn" onclick="switchTab('owner-view', this)"><i class="fas fa-user-tie"></i> Owner Dashboard</button>
@@ -82,6 +88,10 @@
                                 <i class="fa-solid fa-check check-icon"></i>
                             </div>
                         </div>
+                        <div class="custom-option" data-dp-parcel="1" onclick="selectTable('Takeaway (Parcel)', this)">
+    <span><i class="fa-solid fa-bag-shopping"></i> Takeaway / Parcel</span>
+    <i class="fa-solid fa-check check-icon"></i>
+</div>
                         <input type="hidden" id="table-select" value="Table 1">
                     </div>
                 </div>
@@ -342,17 +352,20 @@
         </div>
     </div>
 
-    <!-- =========================================================
-         DINEPLUS POS - CLEAN STATIC FOOTER (PURE HTML & CSS)
-         ========================================================= -->
+    <!-- ---footer--- -->
     <footer class="dp-footer">
         <div class="dp-footer-container">
             <!-- Brand Info -->
             <div class="dp-footer-brand">
                 <div class="dp-footer-logo">
-                    <span class="dp-logo-icon"><i class="fa-solid fa-mug-hot"></i></span>
-                    <span class="dp-logo-text">DinePlus <span>POS</span></span>
-                </div>
+    <span class="dp-logo-icon" style="padding:0; overflow:hidden; background:transparent;">
+        <img src="/accest/Icon.webp" alt="DinePlus POS" style="width:100%; height:100%; object-fit:cover; border-radius:8px; display:block;">
+    </span>
+    <span class="dp-logo-text">
+        <span style="color:#f97316;">Dine</span><span style="color:#ffffff;">Plus</span>
+        <span class="dp-pos-badge">POS</span>
+    </span>
+</div>
                 <p class="dp-footer-desc">
                     Smart QR Table Ordering, Live Kitchen Display &amp; Real-Time Cloud Billing System built for modern cafes and restaurants.
                 </p>

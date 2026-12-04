@@ -2420,21 +2420,36 @@ window.renderOwnerDashboard();
 })();
 
 /* ==========================================================================
-   PHASE 15: AUTO DAILY RESET + MONTHLY & ITEM-WISE SALES ANALYTICS
+   PHASE 15 (UPDATED): LATE-NIGHT CUTOFF RESET + MONTHLY & ITEM-WISE ANALYTICS
    ========================================================================== */
 (function () {
-    function getLocalDateStr(offsetDays = 0) {
+    function getActiveCafeId() {
+        const params = new URLSearchParams(window.location.search);
+        return params.get('cafe') || sessionStorage.getItem('dinepulse_active_cafe_id') || '';
+    }
+
+    function getConfiguredCutoffHour(cafeId) {
+        if (!cafeId) return 0;
+        try {
+            const s = JSON.parse(localStorage.getItem(`dinepulse_cp_settings_${cafeId}`) || '{}') || {};
+            const h = Number(s.resetHour);
+            return (Number.isFinite(h) && h >= 0 && h <= 6) ? h : 0;
+        } catch (e) {
+            return 0;
+        }
+    }
+
+    // Shifts clock back by cutoffHour so late-night orders (e.g. 1:30 AM with 3 AM cutoff) stay in same business day
+    function getLocalDateStr(offsetDays = 0, cafeId = '') {
+        const id = cafeId || getActiveCafeId();
+        const cutoffHour = getConfiguredCutoffHour(id);
         const d = new Date();
+        d.setHours(d.getHours() - cutoffHour);
         d.setDate(d.getDate() + offsetDays);
         const y = d.getFullYear();
         const m = String(d.getMonth() + 1).padStart(2, '0');
         const day = String(d.getDate()).padStart(2, '0');
         return `${y}-${m}-${day}`;
-    }
-
-    function getActiveCafeId() {
-        const params = new URLSearchParams(window.location.search);
-        return params.get('cafe') || sessionStorage.getItem('dinepulse_active_cafe_id') || '';
     }
 
     function getArchiveKey(cafeId) {
@@ -2468,7 +2483,6 @@ window.renderOwnerDashboard();
         return [];
     }
 
-    // Merge orders of a given date into persistent archive without duplicates
     function archiveOrdersForDate(cafeId, dateStr, orderList) {
         if (!cafeId || !dateStr || !Array.isArray(orderList)) return loadArchive(cafeId);
         const monthStr = dateStr.slice(0, 7);
@@ -2514,7 +2528,7 @@ window.renderOwnerDashboard();
             toast.style.cssText = 'position:fixed; bottom:20px; right:20px; background:#0f172a; color:#fff; padding:12px 18px; border-radius:12px; font-size:0.84rem; font-weight:700; z-index:9999; box-shadow:0 12px 28px rgba(15,23,42,0.35); border-left:4px solid #38bdf8;';
             document.body.appendChild(toast);
         }
-        toast.innerHTML = `<i class="fa-solid fa-rotate" style="color:#38bdf8; margin-right:6px;"></i> New Day Started! ${prevDate} sales saved to Monthly Report & counter reset to ₹0.`;
+        toast.innerHTML = `<i class="fa-solid fa-rotate" style="color:#38bdf8; margin-right:6px;"></i> New Business Day Started! ${prevDate} sales saved to Monthly Report & counter reset to ₹0.`;
         toast.style.opacity = '1';
         clearTimeout(toast._t);
         toast._t = setTimeout(() => { toast.style.opacity = '0'; }, 5500);
@@ -2525,8 +2539,19 @@ window.renderOwnerDashboard();
         if (!cafeId || rolloverLock) return;
         rolloverLock = true;
         try {
-            const todayStr = getLocalDateStr(0);
-            const yesterdayStr = getLocalDateStr(-1);
+            // Sync cutoff resetHour if saved in cloud settings
+            if (cloudData && cloudData.settings && cloudData.settings.resetHour !== undefined) {
+                try {
+                    const localSet = JSON.parse(localStorage.getItem(`dinepulse_cp_settings_${cafeId}`) || '{}') || {};
+                    if (localSet.resetHour !== cloudData.settings.resetHour) {
+                        localSet.resetHour = cloudData.settings.resetHour;
+                        localStorage.setItem(`dinepulse_cp_settings_${cafeId}`, JSON.stringify(localSet));
+                    }
+                } catch (e) {}
+            }
+
+            const todayStr = getLocalDateStr(0, cafeId);
+            const yesterdayStr = getLocalDateStr(-1, cafeId);
 
             if (cloudData && Array.isArray(cloudData.salesArchive)) {
                 const localArc = loadArchive(cafeId);
@@ -2585,20 +2610,81 @@ window.renderOwnerDashboard();
         }
     }
 
-    // Hook savePosData so today's live orders always stay synced in archive
+    // Control Panel Dropdown ma Late-Night Cutoff Time selector
+    function injectResetCutoffSetting() {
+        const menu = document.getElementById('owner-dropdown-menu');
+        if (!menu || menu.querySelector('#cp-reset-cutoff-box')) return;
+
+        const saveBtn = Array.from(menu.querySelectorAll('button')).find(b =>
+            (b.getAttribute('onclick') || '').includes('saveDropdownControlPanel') ||
+            b.textContent.toLowerCase().includes('save')
+        );
+        if (!saveBtn) return;
+
+        const cafeId = getActiveCafeId() || 'dinepluspos';
+        const curHour = getConfiguredCutoffHour(cafeId);
+
+        const box = document.createElement('div');
+        box.id = 'cp-reset-cutoff-box';
+        box.style.cssText = 'padding:8px 12px; border-top:1px solid #e2e8f0; background:#fff7ed; margin:6px 0; border-radius:8px;';
+        box.innerHTML = `
+            <label style="display:block; font-size:11px; font-weight:800; color:#9a3412; margin-bottom:4px;">
+                🌙 Daily Shift Reset Time (Late-Night Mode)
+            </label>
+            <select id="cp-reset-hour-select" style="width:100%; padding:6px 8px; border:1px solid #fdba74; border-radius:6px; font-size:12px; font-weight:700; color:#0f172a; background:#fff; cursor:pointer;">
+                <option value="0" ${curHour === 0 ? 'selected' : ''}>12:00 AM (Standard Midnight)</option>
+                <option value="1" ${curHour === 1 ? 'selected' : ''}>01:00 AM (Open till 1 AM)</option>
+                <option value="2" ${curHour === 2 ? 'selected' : ''}>02:00 AM (Open till 2 AM)</option>
+                <option value="3" ${curHour === 3 ? 'selected' : ''}>03:00 AM (Open till 3 AM)</option>
+                <option value="4" ${curHour === 4 ? 'selected' : ''}>04:00 AM (Open till 4 AM)</option>
+                <option value="5" ${curHour === 5 ? 'selected' : ''}>05:00 AM (Late Night / 24x7)</option>
+            </select>
+            <div style="font-size:10px; color:#7c2d12; margin-top:3px;">Sales before this hour stay in the same day's report.</div>
+        `;
+        saveBtn.parentElement.insertBefore(box, saveBtn);
+    }
+
+    if (!window._dpResetHooked15) {
+        window._dpResetHooked15 = true;
+        const prevSaveCp15 = window.saveDropdownControlPanel;
+        window.saveDropdownControlPanel = function () {
+            if (prevSaveCp15) prevSaveCp15();
+            const cafeId = getActiveCafeId();
+            const sel = document.getElementById('cp-reset-hour-select');
+            if (cafeId && sel) {
+                let settings = {};
+                try {
+                    settings = JSON.parse(localStorage.getItem(`dinepulse_cp_settings_${cafeId}`) || '{}') || {};
+                } catch (e) {}
+                settings.resetHour = Number(sel.value) || 0;
+                localStorage.setItem(`dinepulse_cp_settings_${cafeId}`, JSON.stringify(settings));
+
+                // Align current active businessDate safely when changing cutoff time
+                const newBizDate = getLocalDateStr(0, cafeId);
+                if (Array.isArray(orders) && orders.length > 0) {
+                    localStorage.setItem(getBizDateKey(cafeId), newBizDate);
+                }
+                if (typeof firebase !== 'undefined' && firebase.apps.length) {
+                    const upd = { settings };
+                    if (Array.isArray(orders) && orders.length > 0) upd.businessDate = newBizDate;
+                    firebase.database().ref(`tenants/${cafeId}`).update(upd).catch(() => {});
+                }
+            }
+        };
+    }
+
     const prevSavePos15 = window.savePosData;
     window.savePosData = function () {
         if (prevSavePos15) prevSavePos15();
         const id = getActiveCafeId();
         if (id) {
-            const todayStr = getLocalDateStr(0);
+            const todayStr = getLocalDateStr(0, id);
             localStorage.setItem(getBizDateKey(id), todayStr);
             const updatedArchive = archiveOrdersForDate(id, todayStr, orders || []);
             syncCloudArchiveAndDate(id, todayStr, updatedArchive, false);
         }
     };
 
-    // Listen to Firebase tenant node for businessDate & salesArchive
     function bindCloudRolloverWatcher(cafeId) {
         if (!cafeId || typeof firebase === 'undefined' || !firebase.apps.length) return;
         firebase.database().ref(`tenants/${cafeId}`).on('value', snap => {
@@ -2617,7 +2703,6 @@ window.renderOwnerDashboard();
         }
     };
 
-    // Check every 30 seconds for 12:00 AM midnight rollover while tab is open
     setInterval(() => {
         const id = getActiveCafeId();
         if (id) checkAndPerformDailyRollover(id, null);
@@ -2636,10 +2721,9 @@ window.renderOwnerDashboard();
        ---------------------------------------------------------------------- */
     window.openMonthlyAnalyticsModal = function () {
         const cafeId = getActiveCafeId() || 'dinepluspos';
-        const todayStr = getLocalDateStr(0);
+        const todayStr = getLocalDateStr(0, cafeId);
         const currentMonth = todayStr.slice(0, 7);
 
-        // Ensure today's live orders are up to date in archive
         const archive = archiveOrdersForDate(cafeId, todayStr, orders || []);
 
         const monthSet = new Set([currentMonth]);
@@ -2670,7 +2754,6 @@ window.renderOwnerDashboard();
             let allOrdersCount = monthRecords.length;
 
             const itemStats = {};
-            // Pre-populate all menu items so 0-sale items are also visible
             (menuItems || []).forEach(m => {
                 itemStats[m.name] = {
                     name: m.name,
@@ -2700,7 +2783,6 @@ window.renderOwnerDashboard();
                     }
                 }
 
-                // Count item-wise demand across all valid orders (excluding cancelled)
                 if (r.status.toLowerCase() !== 'cancelled') {
                     (r.items || []).forEach(it => {
                         const key = it.name || 'Item';
@@ -2832,7 +2914,6 @@ window.renderOwnerDashboard();
         renderMonthContent(currentMonth);
     };
 
-    // Inject 'Monthly Sales' button next to 'Day-End PDF' & inside Control Panel Dropdown
     function injectMonthlyButtons() {
         const pdfBtn = document.getElementById('dash-pdf-btn');
         if (pdfBtn && pdfBtn.parentElement && !pdfBtn.parentElement.querySelector('#dash-monthly-btn')) {
@@ -2865,9 +2946,23 @@ window.renderOwnerDashboard();
         }
     }
 
-    new MutationObserver(injectMonthlyButtons).observe(document.body, { childList: true, subtree: true });
-    setTimeout(injectMonthlyButtons, 250);
-})(); 
+    let isObsRunning15 = false;
+    new MutationObserver(() => {
+        if (isObsRunning15) return;
+        isObsRunning15 = true;
+        try {
+            injectMonthlyButtons();
+            injectResetCutoffSetting();
+        } finally {
+            isObsRunning15 = false;
+        }
+    }).observe(document.body, { childList: true, subtree: true });
+
+    setTimeout(() => {
+        injectMonthlyButtons();
+        injectResetCutoffSetting();
+    }, 250);
+})();
 
 /* ==========================================================================
    PHASE 16 (UPDATED): 3-STEP CUSTOMER LIVE ORDER TRACKER (PLACED > PREPARING > READY)
@@ -3941,6 +4036,436 @@ window.renderOwnerDashboard();
         injectLegalFieldsInControlPanel();
         enhanceOpenTaxInvoice();
         injectCustBillButtons();
+    }, 300);
+})();
+
+/* ==========================================================================
+   PHASE 18: 15-DAY FREE TRIAL AUTO-LOCK & KLYNTRA MASTER ADMIN UNLOCK
+   ========================================================================== */
+(function () {
+    const MASTER_ADMIN_KEY = 'klyntra';
+    const SUPPORT_PHONE = '919737903340';
+    const DAY_MS = 24 * 60 * 60 * 1000;
+
+    function getActiveCafeId18() {
+        const params = new URLSearchParams(window.location.search);
+        return params.get('cafe') || sessionStorage.getItem('dinepulse_active_cafe_id') || 'dinepluspos';
+    }
+
+    function isMainDemoAccount(cafeId) {
+        const id = (cafeId || '').toLowerCase().trim();
+        return !id || id === 'dinepluspos' || id === 'demo' || id === 'dinepulse_default';
+    }
+
+    function getLocalSub18(cafeId) {
+        try {
+            return JSON.parse(localStorage.getItem(`dinepulse_sub_${cafeId}`) || 'null');
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function saveLocalSub18(cafeId, subObj) {
+        localStorage.setItem(`dinepulse_sub_${cafeId}`, JSON.stringify(subObj));
+    }
+
+    function showLockScreen18(cafeId, subObj) {
+        if (isMainDemoAccount(cafeId)) return;
+
+        let lock = document.getElementById('dp-sub-lock-overlay');
+        if (!lock) {
+            lock = document.createElement('div');
+            lock.id = 'dp-sub-lock-overlay';
+            lock.style.cssText = 'position:fixed; inset:0; background:rgba(15,23,42,0.97); z-index:2147483645; display:flex; align-items:center; justify-content:center; padding:18px; font-family:system-ui,-apple-system,sans-serif; backdrop-filter:blur(6px);';
+            document.body.appendChild(lock);
+        }
+
+        const expDateStr = subObj?.expiresAt
+            ? new Date(Number(subObj.expiresAt)).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+            : 'Today';
+
+        const waMsg = encodeURIComponent(`Hello Klyntra Technologies, I want to activate/renew DinePlus POS plan for Cafe ID: *${cafeId}*.`);
+
+        lock.innerHTML = `
+            <div style="background:#ffffff; max-width:390px; width:100%; border-radius:20px; padding:26px 22px; text-align:center; box-shadow:0 25px 60px rgba(0,0,0,0.5);">
+                <div style="width:56px; height:56px; border-radius:50%; background:#fef2f2; color:#dc2626; display:flex; align-items:center; justify-content:center; font-size:24px; margin:0 auto 12px;">
+                    🔒
+                </div>
+                <div style="display:inline-block; background:#fee2e2; color:#b91c1c; font-size:11px; font-weight:800; padding:3px 10px; border-radius:99px; margin-bottom:8px;">
+                    ${(subObj?.planName || '15-DAY FREE TRIAL').toUpperCase()} EXPIRED
+                </div>
+                <h2 style="margin:0 0 8px; font-size:1.22rem; color:#0f172a; font-weight:900;">Subscription Renewal Required</h2>
+                <p style="margin:0 0 16px; font-size:0.85rem; color:#475569; line-height:1.5;">
+                    DinePlus POS access for <strong>${cafeId}</strong> ended on <strong>${expDateStr}</strong>. Your menu &amp; sales records are safely saved.
+                </p>
+
+                <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:12px; margin-bottom:16px; text-align:left; font-size:0.82rem; color:#334155; line-height:1.6;">
+                    <div style="font-weight:800; color:#0f172a; margin-bottom:2px;">Choose a Plan (Zero Hardware):</div>
+                    <div>• <strong>Stall / Counter Plan:</strong> ₹199/mo or ₹1,499/yr</div>
+                    <div>• <strong>Full Cafe Plan:</strong> ₹299/mo or ₹2,499/yr</div>
+                </div>
+
+                <a href="https://wa.me/${SUPPORT_PHONE}?text=${waMsg}" target="_blank"
+                    style="display:flex; align-items:center; justify-content:center; gap:8px; width:100%; box-sizing:border-box; background:#16a34a; color:#fff; text-decoration:none; padding:13px; border-radius:12px; font-weight:800; font-size:0.92rem; box-shadow:0 6px 16px rgba(22,163,74,0.3);">
+                    <i class="fa-brands fa-whatsapp" style="font-size:1.15rem;"></i> Renew via WhatsApp
+                </a>
+
+                <div style="margin-top:14px; font-size:11px; color:#94a3b8;">
+                    Powered by Klyntra Technologies • +91 97379 03340
+                </div>
+            </div>
+        `;
+    }
+
+    function hideLockScreen18() {
+        const lock = document.getElementById('dp-sub-lock-overlay');
+        if (lock) lock.remove();
+    }
+
+    function evaluateSub18(cafeId, subObj) {
+        if (isMainDemoAccount(cafeId)) {
+            hideLockScreen18();
+            return;
+        }
+        if (!subObj) return;
+        saveLocalSub18(cafeId, subObj);
+
+        if (subObj.unlimited) {
+            hideLockScreen18();
+            return;
+        }
+
+        if (subObj.expiresAt && Date.now() > Number(subObj.expiresAt)) {
+            showLockScreen18(cafeId, subObj);
+        } else {
+            hideLockScreen18();
+            updateControlPanelPlanBadge(cafeId, subObj);
+        }
+    }
+
+    function initTrialWatcher18(cafeId) {
+        if (isMainDemoAccount(cafeId)) return;
+
+        const cached = getLocalSub18(cafeId);
+        if (cached) evaluateSub18(cafeId, cached);
+
+        if (typeof firebase !== 'undefined' && firebase.apps.length) {
+            const subRef = firebase.database().ref(`tenants/${cafeId}/subscription`);
+            subRef.on('value', snap => {
+                if (snap.exists()) {
+                    evaluateSub18(cafeId, snap.val());
+                } else {
+                    // Auto-start 15-Day Free Trial when a new cafe opens for the first time
+                    const newTrial = {
+                        planName: '15-Day Free Trial',
+                        startedAt: Date.now(),
+                        expiresAt: Date.now() + (15 * DAY_MS),
+                        unlimited: false
+                    };
+                    subRef.set(newTrial).catch(() => {});
+                    evaluateSub18(cafeId, newTrial);
+                }
+            });
+        } else if (!cached) {
+            const fallbackTrial = {
+                planName: '15-Day Free Trial',
+                startedAt: Date.now(),
+                expiresAt: Date.now() + (15 * DAY_MS),
+                unlimited: false
+            };
+            evaluateSub18(cafeId, fallbackTrial);
+        }
+    }
+
+    // Show remaining days inside Owner Control Panel dropdown
+    function updateControlPanelPlanBadge(cafeId, subObj) {
+        const menu = document.getElementById('owner-dropdown-menu');
+        if (!menu) return;
+
+        let badge = document.getElementById('dp-trial-days-pill');
+        if (!badge) {
+            badge = document.createElement('div');
+            badge.id = 'dp-trial-days-pill';
+            badge.style.cssText = 'margin:6px 10px; padding:7px 10px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; font-size:11px; font-weight:800; color:#1d4ed8; text-align:center;';
+            menu.insertBefore(badge, menu.firstChild);
+        }
+
+        if (isMainDemoAccount(cafeId)) {
+            badge.textContent = '🛡️ Master Demo Account (Unlimited)';
+            return;
+        }
+
+        const sub = subObj || getLocalSub18(cafeId);
+        if (sub?.expiresAt) {
+            const daysLeft = Math.max(0, Math.ceil((Number(sub.expiresAt) - Date.now()) / DAY_MS));
+            badge.textContent = `⏳ ${sub.planName || 'Trial'}: ${daysLeft} days remaining`;
+        }
+    }
+
+    // Secret Klyntra Master Admin Bar (?admin=klyntra) — floats ABOVE lock screen
+    function mountMasterAdminBar18() {
+        const params = new URLSearchParams(window.location.search);
+        if (params.get('admin') !== MASTER_ADMIN_KEY) return;
+        if (document.getElementById('dp-master-admin-bar')) return;
+
+        const cafeId = getActiveCafeId18();
+        const bar = document.createElement('div');
+        bar.id = 'dp-master-admin-bar';
+        bar.style.cssText = 'position:fixed; bottom:14px; left:50%; transform:translateX(-50%); background:#0f172a; color:#fff; padding:10px 14px; border-radius:14px; z-index:2147483647; box-shadow:0 16px 40px rgba(0,0,0,0.55); border:1.5px solid #38bdf8; display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:7px; max-width:95vw; font-family:system-ui,sans-serif; font-size:12px;';
+        bar.innerHTML = `
+            <span style="font-weight:800; color:#38bdf8;">👑 Klyntra Control (${cafeId}):</span>
+            <button type="button" data-days="15" data-plan="15-Day Free Trial" style="background:#334155; color:#fff; border:none; padding:6px 10px; border-radius:7px; font-weight:700; cursor:pointer;">+15d Trial</button>
+            <button type="button" data-days="30" data-plan="Monthly Plan" style="background:#0284c7; color:#fff; border:none; padding:6px 10px; border-radius:7px; font-weight:700; cursor:pointer;">+1 Month</button>
+            <button type="button" data-days="365" data-plan="1-Year Annual Plan" style="background:#16a34a; color:#fff; border:none; padding:6px 10px; border-radius:7px; font-weight:700; cursor:pointer;">+1 Year</button>
+            <button type="button" data-days="-1" data-plan="Trial / Plan" style="background:#dc2626; color:#fff; border:none; padding:6px 10px; border-radius:7px; font-weight:700; cursor:pointer;">🔒 Lock Now</button>
+        `;
+        document.body.appendChild(bar);
+
+        bar.querySelectorAll('button').forEach(btn => {
+            btn.onclick = async () => {
+                if (isMainDemoAccount(cafeId)) {
+                    alert('Main demo account (dinepluspos) cannot be locked. Test with ?cafe=testcafe&admin=klyntra');
+                    return;
+                }
+                const days = Number(btn.getAttribute('data-days'));
+                const planName = btn.getAttribute('data-plan');
+                const targetTime = days < 0 ? (Date.now() - 60000) : (Date.now() + days * DAY_MS);
+                const payload = {
+                    planName,
+                    updatedAt: Date.now(),
+                    expiresAt: targetTime,
+                    unlimited: false
+                };
+                saveLocalSub18(cafeId, payload);
+                if (typeof firebase !== 'undefined' && firebase.apps.length) {
+                    await firebase.database().ref(`tenants/${cafeId}/subscription`).set(payload).catch(() => {});
+                }
+                evaluateSub18(cafeId, payload);
+            };
+        });
+    }
+
+    const cafeId18 = getActiveCafeId18();
+    initTrialWatcher18(cafeId18);
+    mountMasterAdminBar18();
+
+    new MutationObserver(() => {
+        updateControlPanelPlanBadge(getActiveCafeId18(), null);
+    }).observe(document.body, { childList: true, subtree: true });
+})();
+
+/* ==========================================================================
+   PHASE 19 (FIXED): CUSTOM DROPDOWN TAKEAWAY / PARCEL + WORKING TOGGLE
+   ========================================================================== */
+(function () {
+    const PARCEL_VALUE = 'Takeaway (Parcel)';
+    const PARCEL_LABEL = 'Takeaway / Parcel';
+
+    function getCafeId19() {
+        const params = new URLSearchParams(window.location.search);
+        return params.get('cafe') || sessionStorage.getItem('dinepulse_active_cafe_id') || 'dinepluspos';
+    }
+
+    function isCounterOnlyShop() {
+        try {
+            const s = JSON.parse(localStorage.getItem(`dinepulse_cp_settings_${getCafeId19()}`) || '{}') || {};
+            return s.shopMode === 'counter';
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function isParcelText(str) {
+        const s = (str || '').toLowerCase();
+        return s.includes('takeaway') || s.includes('parcel');
+    }
+
+    function getActiveTableValue() {
+        const lockedBadge = document.getElementById('locked-table-badge');
+        const lockedText = document.getElementById('locked-table-text');
+        if (lockedBadge && lockedBadge.style.display !== 'none' && lockedText) {
+            return lockedText.textContent.trim();
+        }
+        const selText = document.getElementById('selected-table-text');
+        return selText ? selText.textContent.trim() : 'Table 1';
+    }
+
+    function ensureParcelInCustomDropdown() {
+        const optionsBox = document.getElementById('table-options');
+        if (!optionsBox) return;
+
+        if (!optionsBox.querySelector('[data-dp-parcel="1"]')) {
+            const opt = document.createElement('div');
+            opt.className = 'custom-option';
+            opt.setAttribute('data-dp-parcel', '1');
+            opt.setAttribute('onclick', `selectTable('${PARCEL_VALUE}', this)`);
+            opt.innerHTML = `
+                <span><i class="fa-solid fa-bag-shopping"></i> ${PARCEL_LABEL}</span>
+                <i class="fa-solid fa-check check-icon"></i>
+            `;
+            optionsBox.appendChild(opt);
+        }
+
+        const currentVal = getActiveTableValue();
+        const currentlyParcel = isParcelText(currentVal);
+        optionsBox.querySelectorAll('.custom-option').forEach(el => {
+            const txt = el.textContent.trim();
+            const isMatch = (currentlyParcel && el.dataset.dpParcel === '1') ||
+                            (!currentlyParcel && txt === currentVal);
+            el.classList.toggle('active', isMatch);
+        });
+    }
+
+    function syncToggleButtons() {
+        const toggleWrap = document.getElementById('dp-order-type-toggle');
+        if (!toggleWrap) return;
+        const btnDine = toggleWrap.querySelector('#dp-btn-dinein');
+        const btnTake = toggleWrap.querySelector('#dp-btn-takeaway');
+        const isParcel = isParcelText(getActiveTableValue());
+
+        if (isParcel) {
+            btnTake.style.background = '#0f172a';
+            btnTake.style.color = '#ffffff';
+            btnDine.style.background = 'transparent';
+            btnDine.style.color = '#ffffff';
+        } else {
+            btnDine.style.background = '#ffffff';
+            btnDine.style.color = '#0f172a';
+            btnTake.style.background = 'transparent';
+            btnTake.style.color = '#ffffff';
+        }
+    }
+
+    function triggerDropdownOptionClick(targetVal) {
+        ensureParcelInCustomDropdown();
+        const optionsBox = document.getElementById('table-options');
+        const goingParcel = isParcelText(targetVal);
+
+        if (optionsBox) {
+            const targetOpt = goingParcel
+                ? optionsBox.querySelector('[data-dp-parcel="1"]')
+                : Array.from(optionsBox.querySelectorAll('.custom-option')).find(o =>
+                    !o.dataset.dpParcel && o.textContent.trim() === targetVal
+                  ) || optionsBox.querySelector('.custom-option:not([data-dp-parcel="1"])');
+
+            if (targetOpt) {
+                targetOpt.click();
+                // Ensure dropdown menu stays closed after programmatic click
+                optionsBox.classList.remove('open', 'show', 'active');
+            }
+        }
+
+        const displayLabel = goingParcel ? PARCEL_LABEL : targetVal;
+        const selText = document.getElementById('selected-table-text');
+        if (selText) {
+            selText.innerHTML = goingParcel
+                ? `<i class="fa-solid fa-bag-shopping"></i> ${PARCEL_LABEL}`
+                : `<i class="fa-solid fa-chair"></i> ${displayLabel}`;
+        }
+
+        const lockedBadge = document.getElementById('locked-table-badge');
+        const lockedText = document.getElementById('locked-table-text');
+        if (lockedBadge && lockedBadge.style.display !== 'none' && lockedText) {
+            lockedText.textContent = displayLabel;
+            const icon = lockedBadge.querySelector('i');
+            if (icon) {
+                icon.className = goingParcel ? 'fa-solid fa-bag-shopping' : 'fa-solid fa-chair';
+            }
+        }
+
+        syncToggleButtons();
+    }
+
+    function setupCustomTakeawayUI() {
+        if (isCounterOnlyShop()) return;
+
+        ensureParcelInCustomDropdown();
+
+        const dropdownBox = document.getElementById('table-dropdown-box');
+        const lockedBadge = document.getElementById('locked-table-badge');
+        const anchorEl = (lockedBadge && lockedBadge.style.display !== 'none') ? lockedBadge : dropdownBox;
+        if (!anchorEl || !anchorEl.parentElement) return;
+
+        const curVal = getActiveTableValue();
+        if (curVal && !isParcelText(curVal)) {
+            sessionStorage.setItem('dp_last_dine_table', curVal);
+        }
+
+        let toggleWrap = document.getElementById('dp-order-type-toggle');
+        if (!toggleWrap) {
+            toggleWrap = document.createElement('div');
+            toggleWrap.id = 'dp-order-type-toggle';
+            toggleWrap.style.cssText = 'display:inline-flex; background:rgba(15,23,42,0.25); padding:3px; border-radius:10px; gap:4px; margin-top:8px;';
+            toggleWrap.innerHTML = `
+                <button type="button" id="dp-btn-dinein" style="border:none; padding:6px 12px; border-radius:8px; font-size:12px; font-weight:800; cursor:pointer; transition:all 0.15s;">
+                    🍽️ Dine-In
+                </button>
+                <button type="button" id="dp-btn-takeaway" style="border:none; padding:6px 12px; border-radius:8px; font-size:12px; font-weight:800; cursor:pointer; transition:all 0.15s;">
+                    🥡 Takeaway / Parcel
+                </button>
+            `;
+            anchorEl.insertAdjacentElement('afterend', toggleWrap);
+
+            toggleWrap.querySelector('#dp-btn-dinein').onclick = (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const lastTable = sessionStorage.getItem('dp_last_dine_table') || 'Table 1';
+                triggerDropdownOptionClick(lastTable);
+            };
+
+            toggleWrap.querySelector('#dp-btn-takeaway').onclick = (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const nowVal = getActiveTableValue();
+                if (nowVal && !isParcelText(nowVal)) {
+                    sessionStorage.setItem('dp_last_dine_table', nowVal);
+                }
+                triggerDropdownOptionClick(PARCEL_VALUE);
+            };
+        }
+
+        syncToggleButtons();
+    }
+
+    function highlightParcelOrdersOnDashboard() {
+        document.querySelectorAll('[class*="order-card"], .order-card, div').forEach(card => {
+            if (card.querySelector('.dp-parcel-badge')) return;
+            if (card.offsetHeight < 80 || card.offsetHeight > 450) return;
+
+            const txt = card.textContent || '';
+            if (isParcelText(txt) && (txt.includes('Pending') || txt.includes('Preparing') || txt.includes('Ready') || txt.includes('Completed'))) {
+                const header = card.querySelector('h3, h4, strong, [class*="title"]');
+                if (header) {
+                    const badge = document.createElement('span');
+                    badge.className = 'dp-parcel-badge';
+                    badge.style.cssText = 'display:inline-flex; align-items:center; gap:4px; background:#fef3c7; color:#b45309; border:1px solid #f59e0b; font-size:10.5px; font-weight:800; padding:2px 8px; border-radius:6px; margin-left:6px;';
+                    badge.textContent = '🥡 PARCEL ORDER';
+                    header.appendChild(badge);
+                }
+            }
+        });
+    }
+
+    const urlTable19 = new URLSearchParams(window.location.search).get('table');
+    if (urlTable19 && isParcelText(urlTable19)) {
+        setTimeout(() => triggerDropdownOptionClick(PARCEL_VALUE), 350);
+    }
+
+    let isObs19 = false;
+    new MutationObserver(() => {
+        if (isObs19) return;
+        isObs19 = true;
+        try {
+            setupCustomTakeawayUI();
+            highlightParcelOrdersOnDashboard();
+        } finally {
+            isObs19 = false;
+        }
+    }).observe(document.body, { childList: true, subtree: true });
+
+    setTimeout(() => {
+        setupCustomTakeawayUI();
+        highlightParcelOrdersOnDashboard();
     }, 300);
 })();
 
