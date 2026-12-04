@@ -4040,12 +4040,22 @@ window.renderOwnerDashboard();
 })();
 
 /* ==========================================================================
-   PHASE 18: 15-DAY FREE TRIAL AUTO-LOCK & KLYNTRA MASTER ADMIN UNLOCK
+   PHASE 18 & 20 (FIXED): 15-DAY TRIAL LOCK + KLYNTRA ADMIN & NEW CAFE CREATOR
    ========================================================================== */
 (function () {
     const MASTER_ADMIN_KEY = 'klyntra';
     const SUPPORT_PHONE = '919737903340';
     const DAY_MS = 24 * 60 * 60 * 1000;
+
+    const bootParams = new URLSearchParams(window.location.search);
+    if (bootParams.get('admin') === MASTER_ADMIN_KEY) {
+        sessionStorage.setItem('dp_klyntra_admin_session', '1');
+    }
+
+    function isKlyntraAdmin() {
+        return new URLSearchParams(window.location.search).get('admin') === MASTER_ADMIN_KEY ||
+               sessionStorage.getItem('dp_klyntra_admin_session') === '1';
+    }
 
     function getActiveCafeId18() {
         const params = new URLSearchParams(window.location.search);
@@ -4055,6 +4065,14 @@ window.renderOwnerDashboard();
     function isMainDemoAccount(cafeId) {
         const id = (cafeId || '').toLowerCase().trim();
         return !id || id === 'dinepluspos' || id === 'demo' || id === 'dinepulse_default';
+    }
+
+    function getCleanBaseUrl() {
+        return `${window.location.origin}${window.location.pathname}`;
+    }
+
+    function slugifyCafeName(name) {
+        return (name || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 24);
     }
 
     function getLocalSub18(cafeId) {
@@ -4122,9 +4140,39 @@ window.renderOwnerDashboard();
         if (lock) lock.remove();
     }
 
+    function updateControlPanelPlanBadge(cafeId, subObj) {
+        const menu = document.getElementById('owner-dropdown-menu');
+        if (!menu) return;
+
+        let badge = document.getElementById('dp-trial-days-pill');
+        if (!badge) {
+            badge = document.createElement('div');
+            badge.id = 'dp-trial-days-pill';
+            badge.style.cssText = 'margin:6px 10px; padding:7px 10px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; font-size:11px; font-weight:800; color:#1d4ed8; text-align:center;';
+            menu.insertBefore(badge, menu.firstChild);
+        }
+
+        let nextText = '🛡️ Master Demo Account (Unlimited)';
+        if (!isMainDemoAccount(cafeId)) {
+            const sub = subObj || getLocalSub18(cafeId);
+            if (sub?.expiresAt) {
+                const daysLeft = Math.max(0, Math.ceil((Number(sub.expiresAt) - Date.now()) / DAY_MS));
+                nextText = `⏳ ${sub.planName || 'Trial'}: ${daysLeft} days remaining`;
+            } else {
+                nextText = '⏳ 15-Day Free Trial Active';
+            }
+        }
+
+        // Only update DOM if text actually changed (prevents freeze loop)
+        if (badge.textContent !== nextText) {
+            badge.textContent = nextText;
+        }
+    }
+
     function evaluateSub18(cafeId, subObj) {
         if (isMainDemoAccount(cafeId)) {
             hideLockScreen18();
+            updateControlPanelPlanBadge(cafeId, null);
             return;
         }
         if (!subObj) return;
@@ -4144,7 +4192,10 @@ window.renderOwnerDashboard();
     }
 
     function initTrialWatcher18(cafeId) {
-        if (isMainDemoAccount(cafeId)) return;
+        if (isMainDemoAccount(cafeId)) {
+            updateControlPanelPlanBadge(cafeId, null);
+            return;
+        }
 
         const cached = getLocalSub18(cafeId);
         if (cached) evaluateSub18(cafeId, cached);
@@ -4155,7 +4206,6 @@ window.renderOwnerDashboard();
                 if (snap.exists()) {
                     evaluateSub18(cafeId, snap.val());
                 } else {
-                    // Auto-start 15-Day Free Trial when a new cafe opens for the first time
                     const newTrial = {
                         planName: '15-Day Free Trial',
                         startedAt: Date.now(),
@@ -4166,46 +4216,99 @@ window.renderOwnerDashboard();
                     evaluateSub18(cafeId, newTrial);
                 }
             });
-        } else if (!cached) {
-            const fallbackTrial = {
+        }
+    }
+
+    function openNewCafeCreatorModal() {
+        if (document.getElementById('dp-new-cafe-modal')) return;
+
+        const overlay = document.createElement('div');
+        overlay.id = 'dp-new-cafe-modal';
+        overlay.style.cssText = 'position:fixed; inset:0; background:rgba(15,23,42,0.85); z-index:2147483647; display:flex; align-items:center; justify-content:center; padding:16px; font-family:system-ui,sans-serif; backdrop-filter:blur(4px);';
+
+        overlay.innerHTML = `
+            <div style="background:#ffffff; width:100%; max-width:380px; border-radius:18px; padding:22px 20px; box-shadow:0 24px 50px rgba(0,0,0,0.45);">
+                <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:14px;">
+                    <h3 style="margin:0; font-size:1.1rem; font-weight:900; color:#0f172a;">➕ Create New Client POS</h3>
+                    <button type="button" id="dp-close-new-cafe" style="border:none; background:#f1f5f9; width:30px; height:30px; border-radius:50%; font-weight:800; cursor:pointer; color:#475569;">✕</button>
+                </div>
+
+                <label style="display:block; font-size:11.5px; font-weight:800; color:#334155; margin-bottom:4px;">Shop / Cafe Name</label>
+                <input type="text" id="dp-nc-name" placeholder="e.g. Darbar Mug Pulav"
+                    style="width:100%; box-sizing:border-box; padding:10px 12px; border:1.5px solid #cbd5e1; border-radius:10px; font-size:13.5px; font-weight:700; margin-bottom:12px; outline:none;">
+
+                <label style="display:block; font-size:11.5px; font-weight:800; color:#334155; margin-bottom:4px;">Auto-Generated Cafe ID (URL)</label>
+                <input type="text" id="dp-nc-id" placeholder="darbarmugpulav"
+                    style="width:100%; box-sizing:border-box; padding:9px 12px; border:1.5px solid #e2e8f0; background:#f8fafc; border-radius:10px; font-size:13px; font-weight:800; color:#0284c7; margin-bottom:12px; outline:none;">
+
+                <label style="display:block; font-size:11.5px; font-weight:800; color:#334155; margin-bottom:4px;">Business Setup Type</label>
+                <select id="dp-nc-mode" style="width:100%; box-sizing:border-box; padding:10px 12px; border:1.5px solid #cbd5e1; border-radius:10px; font-size:13px; font-weight:700; background:#fff; margin-bottom:16px;">
+                    <option value="table">🍽️ Cafe / Restaurant (With Tables)</option>
+                    <option value="counter">🥡 Food Stall / Counter (No Tables - Token)</option>
+                </select>
+
+                <button type="button" id="dp-nc-submit"
+                    style="width:100%; background:#f97316; color:#ffffff; border:none; padding:12px; border-radius:11px; font-size:14px; font-weight:800; cursor:pointer; box-shadow:0 6px 16px rgba(249,115,22,0.35);">
+                    🚀 Create &amp; Open Client POS
+                </button>
+            </div>
+        `;
+
+        document.body.appendChild(overlay);
+
+        const nameInp = overlay.querySelector('#dp-nc-name');
+        const idInp = overlay.querySelector('#dp-nc-id');
+        const modeSel = overlay.querySelector('#dp-nc-mode');
+        const submitBtn = overlay.querySelector('#dp-nc-submit');
+
+        overlay.querySelector('#dp-close-new-cafe').onclick = () => overlay.remove();
+
+        nameInp.addEventListener('input', () => {
+            idInp.value = slugifyCafeName(nameInp.value);
+        });
+
+        submitBtn.onclick = async () => {
+            const shopName = nameInp.value.trim();
+            const cleanId = slugifyCafeName(idInp.value || shopName);
+
+            if (!shopName || !cleanId) {
+                alert('Please enter Shop / Cafe Name first!');
+                return;
+            }
+            if (isMainDemoAccount(cleanId)) {
+                alert('This ID is reserved for your main demo. Choose a client name.');
+                return;
+            }
+
+            submitBtn.disabled = true;
+            submitBtn.textContent = '⏳ Creating 15-Day Trial...';
+
+            const settingsPayload = { cafeName: shopName, shopMode: modeSel.value };
+            const subPayload = {
                 planName: '15-Day Free Trial',
                 startedAt: Date.now(),
                 expiresAt: Date.now() + (15 * DAY_MS),
                 unlimited: false
             };
-            evaluateSub18(cafeId, fallbackTrial);
-        }
+
+            localStorage.setItem(`dinepulse_cp_settings_${cleanId}`, JSON.stringify(settingsPayload));
+            localStorage.setItem(`dinepulse_sub_${cleanId}`, JSON.stringify(subPayload));
+
+            if (typeof firebase !== 'undefined' && firebase.apps.length) {
+                try {
+                    await firebase.database().ref(`tenants/${cleanId}/settings`).update(settingsPayload);
+                    await firebase.database().ref(`tenants/${cleanId}/subscription`).set(subPayload);
+                } catch (e) {}
+            }
+
+            window.location.href = `${getCleanBaseUrl()}?cafe=${encodeURIComponent(cleanId)}`;
+        };
+
+        setTimeout(() => nameInp.focus(), 100);
     }
 
-    // Show remaining days inside Owner Control Panel dropdown
-    function updateControlPanelPlanBadge(cafeId, subObj) {
-        const menu = document.getElementById('owner-dropdown-menu');
-        if (!menu) return;
-
-        let badge = document.getElementById('dp-trial-days-pill');
-        if (!badge) {
-            badge = document.createElement('div');
-            badge.id = 'dp-trial-days-pill';
-            badge.style.cssText = 'margin:6px 10px; padding:7px 10px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; font-size:11px; font-weight:800; color:#1d4ed8; text-align:center;';
-            menu.insertBefore(badge, menu.firstChild);
-        }
-
-        if (isMainDemoAccount(cafeId)) {
-            badge.textContent = '🛡️ Master Demo Account (Unlimited)';
-            return;
-        }
-
-        const sub = subObj || getLocalSub18(cafeId);
-        if (sub?.expiresAt) {
-            const daysLeft = Math.max(0, Math.ceil((Number(sub.expiresAt) - Date.now()) / DAY_MS));
-            badge.textContent = `⏳ ${sub.planName || 'Trial'}: ${daysLeft} days remaining`;
-        }
-    }
-
-    // Secret Klyntra Master Admin Bar (?admin=klyntra) — floats ABOVE lock screen
     function mountMasterAdminBar18() {
-        const params = new URLSearchParams(window.location.search);
-        if (params.get('admin') !== MASTER_ADMIN_KEY) return;
+        if (!isKlyntraAdmin()) return;
         if (document.getElementById('dp-master-admin-bar')) return;
 
         const cafeId = getActiveCafeId18();
@@ -4213,260 +4316,61 @@ window.renderOwnerDashboard();
         bar.id = 'dp-master-admin-bar';
         bar.style.cssText = 'position:fixed; bottom:14px; left:50%; transform:translateX(-50%); background:#0f172a; color:#fff; padding:10px 14px; border-radius:14px; z-index:2147483647; box-shadow:0 16px 40px rgba(0,0,0,0.55); border:1.5px solid #38bdf8; display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:7px; max-width:95vw; font-family:system-ui,sans-serif; font-size:12px;';
         bar.innerHTML = `
-            <span style="font-weight:800; color:#38bdf8;">👑 Klyntra Control (${cafeId}):</span>
-            <button type="button" data-days="15" data-plan="15-Day Free Trial" style="background:#334155; color:#fff; border:none; padding:6px 10px; border-radius:7px; font-weight:700; cursor:pointer;">+15d Trial</button>
-            <button type="button" data-days="30" data-plan="Monthly Plan" style="background:#0284c7; color:#fff; border:none; padding:6px 10px; border-radius:7px; font-weight:700; cursor:pointer;">+1 Month</button>
-            <button type="button" data-days="365" data-plan="1-Year Annual Plan" style="background:#16a34a; color:#fff; border:none; padding:6px 10px; border-radius:7px; font-weight:700; cursor:pointer;">+1 Year</button>
-            <button type="button" data-days="-1" data-plan="Trial / Plan" style="background:#dc2626; color:#fff; border:none; padding:6px 10px; border-radius:7px; font-weight:700; cursor:pointer;">🔒 Lock Now</button>
+            <span style="font-weight:800; color:#38bdf8;">👑 Klyntra (${cafeId}):</span>
+            <button type="button" id="dp-open-new-cafe-btn" style="background:#f97316; color:#fff; border:none; padding:6px 10px; border-radius:7px; font-weight:800; cursor:pointer;">➕ New Cafe</button>
+            <button type="button" id="dp-copy-client-link-btn" style="background:#475569; color:#fff; border:none; padding:6px 10px; border-radius:7px; font-weight:700; cursor:pointer;">📋 Copy Link</button>
+            <button type="button" data-days="15" data-plan="15-Day Free Trial" style="background:#334155; color:#fff; border:none; padding:6px 10px; border-radius:7px; font-weight:700; cursor:pointer;">+15d</button>
+            <button type="button" data-days="30" data-plan="Monthly Plan" style="background:#0284c7; color:#fff; border:none; padding:6px 10px; border-radius:7px; font-weight:700; cursor:pointer;">+1M</button>
+            <button type="button" data-days="365" data-plan="1-Year Annual Plan" style="background:#16a34a; color:#fff; border:none; padding:6px 10px; border-radius:7px; font-weight:700; cursor:pointer;">+1Y</button>
+            <button type="button" data-days="-1" data-plan="Trial / Plan" style="background:#dc2626; color:#fff; border:none; padding:6px 10px; border-radius:7px; font-weight:700; cursor:pointer;">🔒 Lock</button>
         `;
         document.body.appendChild(bar);
 
-        bar.querySelectorAll('button').forEach(btn => {
+        bar.querySelector('#dp-open-new-cafe-btn').onclick = openNewCafeCreatorModal;
+
+        const copyBtn = bar.querySelector('#dp-copy-client-link-btn');
+        copyBtn.onclick = async () => {
+            const cleanUrl = `${getCleanBaseUrl()}?cafe=${encodeURIComponent(getActiveCafeId18())}`;
+            try {
+                await navigator.clipboard.writeText(cleanUrl);
+                copyBtn.textContent = '✅ Copied!';
+                setTimeout(() => { copyBtn.textContent = '📋 Copy Link'; }, 1800);
+            } catch (e) {
+                prompt('Copy Client Link:', cleanUrl);
+            }
+        };
+
+        bar.querySelectorAll('button[data-days]').forEach(btn => {
             btn.onclick = async () => {
-                if (isMainDemoAccount(cafeId)) {
-                    alert('Main demo account (dinepluspos) cannot be locked. Test with ?cafe=testcafe&admin=klyntra');
+                const targetCafe = getActiveCafeId18();
+                if (isMainDemoAccount(targetCafe)) {
+                    alert('Main demo account cannot be locked. Click "➕ New Cafe" to create a client.');
                     return;
                 }
                 const days = Number(btn.getAttribute('data-days'));
                 const planName = btn.getAttribute('data-plan');
                 const targetTime = days < 0 ? (Date.now() - 60000) : (Date.now() + days * DAY_MS);
-                const payload = {
-                    planName,
-                    updatedAt: Date.now(),
-                    expiresAt: targetTime,
-                    unlimited: false
-                };
-                saveLocalSub18(cafeId, payload);
+                const payload = { planName, updatedAt: Date.now(), expiresAt: targetTime, unlimited: false };
+                saveLocalSub18(targetCafe, payload);
                 if (typeof firebase !== 'undefined' && firebase.apps.length) {
-                    await firebase.database().ref(`tenants/${cafeId}/subscription`).set(payload).catch(() => {});
+                    await firebase.database().ref(`tenants/${targetCafe}/subscription`).set(payload).catch(() => {});
                 }
-                evaluateSub18(cafeId, payload);
+                evaluateSub18(targetCafe, payload);
             };
         });
     }
 
     const cafeId18 = getActiveCafeId18();
     initTrialWatcher18(cafeId18);
-    mountMasterAdminBar18();
-
-    new MutationObserver(() => {
-        updateControlPanelPlanBadge(getActiveCafeId18(), null);
-    }).observe(document.body, { childList: true, subtree: true });
-})();
-
-/* ==========================================================================
-   PHASE 19 (FIXED): CUSTOM DROPDOWN TAKEAWAY / PARCEL + WORKING TOGGLE
-   ========================================================================== */
-(function () {
-    const PARCEL_VALUE = 'Takeaway (Parcel)';
-    const PARCEL_LABEL = 'Takeaway / Parcel';
-
-    function getCafeId19() {
-        const params = new URLSearchParams(window.location.search);
-        return params.get('cafe') || sessionStorage.getItem('dinepulse_active_cafe_id') || 'dinepluspos';
-    }
-
-    function isCounterOnlyShop() {
-        try {
-            const s = JSON.parse(localStorage.getItem(`dinepulse_cp_settings_${getCafeId19()}`) || '{}') || {};
-            return s.shopMode === 'counter';
-        } catch (e) {
-            return false;
-        }
-    }
-
-    function isParcelText(str) {
-        const s = (str || '').toLowerCase();
-        return s.includes('takeaway') || s.includes('parcel');
-    }
-
-    function getActiveTableValue() {
-        const lockedBadge = document.getElementById('locked-table-badge');
-        const lockedText = document.getElementById('locked-table-text');
-        if (lockedBadge && lockedBadge.style.display !== 'none' && lockedText) {
-            return lockedText.textContent.trim();
-        }
-        const selText = document.getElementById('selected-table-text');
-        return selText ? selText.textContent.trim() : 'Table 1';
-    }
-
-    function ensureParcelInCustomDropdown() {
-        const optionsBox = document.getElementById('table-options');
-        if (!optionsBox) return;
-
-        if (!optionsBox.querySelector('[data-dp-parcel="1"]')) {
-            const opt = document.createElement('div');
-            opt.className = 'custom-option';
-            opt.setAttribute('data-dp-parcel', '1');
-            opt.setAttribute('onclick', `selectTable('${PARCEL_VALUE}', this)`);
-            opt.innerHTML = `
-                <span><i class="fa-solid fa-bag-shopping"></i> ${PARCEL_LABEL}</span>
-                <i class="fa-solid fa-check check-icon"></i>
-            `;
-            optionsBox.appendChild(opt);
-        }
-
-        const currentVal = getActiveTableValue();
-        const currentlyParcel = isParcelText(currentVal);
-        optionsBox.querySelectorAll('.custom-option').forEach(el => {
-            const txt = el.textContent.trim();
-            const isMatch = (currentlyParcel && el.dataset.dpParcel === '1') ||
-                            (!currentlyParcel && txt === currentVal);
-            el.classList.toggle('active', isMatch);
-        });
-    }
-
-    function syncToggleButtons() {
-        const toggleWrap = document.getElementById('dp-order-type-toggle');
-        if (!toggleWrap) return;
-        const btnDine = toggleWrap.querySelector('#dp-btn-dinein');
-        const btnTake = toggleWrap.querySelector('#dp-btn-takeaway');
-        const isParcel = isParcelText(getActiveTableValue());
-
-        if (isParcel) {
-            btnTake.style.background = '#0f172a';
-            btnTake.style.color = '#ffffff';
-            btnDine.style.background = 'transparent';
-            btnDine.style.color = '#ffffff';
-        } else {
-            btnDine.style.background = '#ffffff';
-            btnDine.style.color = '#0f172a';
-            btnTake.style.background = 'transparent';
-            btnTake.style.color = '#ffffff';
-        }
-    }
-
-    function triggerDropdownOptionClick(targetVal) {
-        ensureParcelInCustomDropdown();
-        const optionsBox = document.getElementById('table-options');
-        const goingParcel = isParcelText(targetVal);
-
-        if (optionsBox) {
-            const targetOpt = goingParcel
-                ? optionsBox.querySelector('[data-dp-parcel="1"]')
-                : Array.from(optionsBox.querySelectorAll('.custom-option')).find(o =>
-                    !o.dataset.dpParcel && o.textContent.trim() === targetVal
-                  ) || optionsBox.querySelector('.custom-option:not([data-dp-parcel="1"])');
-
-            if (targetOpt) {
-                targetOpt.click();
-                // Ensure dropdown menu stays closed after programmatic click
-                optionsBox.classList.remove('open', 'show', 'active');
-            }
-        }
-
-        const displayLabel = goingParcel ? PARCEL_LABEL : targetVal;
-        const selText = document.getElementById('selected-table-text');
-        if (selText) {
-            selText.innerHTML = goingParcel
-                ? `<i class="fa-solid fa-bag-shopping"></i> ${PARCEL_LABEL}`
-                : `<i class="fa-solid fa-chair"></i> ${displayLabel}`;
-        }
-
-        const lockedBadge = document.getElementById('locked-table-badge');
-        const lockedText = document.getElementById('locked-table-text');
-        if (lockedBadge && lockedBadge.style.display !== 'none' && lockedText) {
-            lockedText.textContent = displayLabel;
-            const icon = lockedBadge.querySelector('i');
-            if (icon) {
-                icon.className = goingParcel ? 'fa-solid fa-bag-shopping' : 'fa-solid fa-chair';
-            }
-        }
-
-        syncToggleButtons();
-    }
-
-    function setupCustomTakeawayUI() {
-        if (isCounterOnlyShop()) return;
-
-        ensureParcelInCustomDropdown();
-
-        const dropdownBox = document.getElementById('table-dropdown-box');
-        const lockedBadge = document.getElementById('locked-table-badge');
-        const anchorEl = (lockedBadge && lockedBadge.style.display !== 'none') ? lockedBadge : dropdownBox;
-        if (!anchorEl || !anchorEl.parentElement) return;
-
-        const curVal = getActiveTableValue();
-        if (curVal && !isParcelText(curVal)) {
-            sessionStorage.setItem('dp_last_dine_table', curVal);
-        }
-
-        let toggleWrap = document.getElementById('dp-order-type-toggle');
-        if (!toggleWrap) {
-            toggleWrap = document.createElement('div');
-            toggleWrap.id = 'dp-order-type-toggle';
-            toggleWrap.style.cssText = 'display:inline-flex; background:rgba(15,23,42,0.25); padding:3px; border-radius:10px; gap:4px; margin-top:8px;';
-            toggleWrap.innerHTML = `
-                <button type="button" id="dp-btn-dinein" style="border:none; padding:6px 12px; border-radius:8px; font-size:12px; font-weight:800; cursor:pointer; transition:all 0.15s;">
-                    🍽️ Dine-In
-                </button>
-                <button type="button" id="dp-btn-takeaway" style="border:none; padding:6px 12px; border-radius:8px; font-size:12px; font-weight:800; cursor:pointer; transition:all 0.15s;">
-                    🥡 Takeaway / Parcel
-                </button>
-            `;
-            anchorEl.insertAdjacentElement('afterend', toggleWrap);
-
-            toggleWrap.querySelector('#dp-btn-dinein').onclick = (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                const lastTable = sessionStorage.getItem('dp_last_dine_table') || 'Table 1';
-                triggerDropdownOptionClick(lastTable);
-            };
-
-            toggleWrap.querySelector('#dp-btn-takeaway').onclick = (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                const nowVal = getActiveTableValue();
-                if (nowVal && !isParcelText(nowVal)) {
-                    sessionStorage.setItem('dp_last_dine_table', nowVal);
-                }
-                triggerDropdownOptionClick(PARCEL_VALUE);
-            };
-        }
-
-        syncToggleButtons();
-    }
-
-    function highlightParcelOrdersOnDashboard() {
-        document.querySelectorAll('[class*="order-card"], .order-card, div').forEach(card => {
-            if (card.querySelector('.dp-parcel-badge')) return;
-            if (card.offsetHeight < 80 || card.offsetHeight > 450) return;
-
-            const txt = card.textContent || '';
-            if (isParcelText(txt) && (txt.includes('Pending') || txt.includes('Preparing') || txt.includes('Ready') || txt.includes('Completed'))) {
-                const header = card.querySelector('h3, h4, strong, [class*="title"]');
-                if (header) {
-                    const badge = document.createElement('span');
-                    badge.className = 'dp-parcel-badge';
-                    badge.style.cssText = 'display:inline-flex; align-items:center; gap:4px; background:#fef3c7; color:#b45309; border:1px solid #f59e0b; font-size:10.5px; font-weight:800; padding:2px 8px; border-radius:6px; margin-left:6px;';
-                    badge.textContent = '🥡 PARCEL ORDER';
-                    header.appendChild(badge);
-                }
-            }
-        });
-    }
-
-    const urlTable19 = new URLSearchParams(window.location.search).get('table');
-    if (urlTable19 && isParcelText(urlTable19)) {
-        setTimeout(() => triggerDropdownOptionClick(PARCEL_VALUE), 350);
-    }
-
-    let isObs19 = false;
-    new MutationObserver(() => {
-        if (isObs19) return;
-        isObs19 = true;
-        try {
-            setupCustomTakeawayUI();
-            highlightParcelOrdersOnDashboard();
-        } finally {
-            isObs19 = false;
-        }
-    }).observe(document.body, { childList: true, subtree: true });
-
     setTimeout(() => {
-        setupCustomTakeawayUI();
-        highlightParcelOrdersOnDashboard();
-    }, 300);
+        mountMasterAdminBar18();
+        updateControlPanelPlanBadge(getActiveCafeId18(), null);
+    }, 400);
+
+    // Safe throttled check (never causes infinite freeze)
+    setInterval(() => {
+        updateControlPanelPlanBadge(getActiveCafeId18(), null);
+    }, 1500);
 })();
 
 // પેજ લોડ થાય ત્યારે બધી આઈટમ્સ બતાવો
