@@ -4450,18 +4450,60 @@ window.renderOwnerDashboard();
                         ? `<span style="color:#dc2626; font-weight:800;">🔒 Locked</span>`
                         : `<span style="color:#16a34a; font-weight:800;">✅ ${daysLeft}d left</span>`;
                     return `
-                        <div style="display:flex; align-items:center; justify-content:space-between; padding:8px 0; border-bottom:1px solid #f1f5f9;">
-                            <div>
-                                <div style="font-weight:800; color:#0f172a;">${cname}</div>
+                        <div class="dp-tenant-row" style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 0; border-bottom:1px solid #f1f5f9;">
+                            <div style="min-width:0; flex:1;">
+                                <div style="font-weight:800; color:#0f172a; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${cname}</div>
                                 <div style="font-size:11px; color:#64748b;">ID: ${cid} • ${statusBadge}</div>
                             </div>
-                            <a href="${getCleanBaseUrl()}?cafe=${encodeURIComponent(cid)}"
-                                style="background:#eff6ff; color:#1d4ed8; text-decoration:none; padding:5px 10px; border-radius:7px; font-size:11px; font-weight:800;">
-                                Open →
-                            </a>
+                            <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+                                <a href="${getCleanBaseUrl()}?cafe=${encodeURIComponent(cid)}"
+                                    style="background:#eff6ff; color:#1d4ed8; text-decoration:none; padding:5px 10px; border-radius:7px; font-size:11px; font-weight:800;">
+                                    Open →
+                                </a>
+                                <button type="button" data-del-cafe="${cid}" data-del-name="${cname.replace(/"/g, '&quot;')}"
+                                    title="Delete Outlet"
+                                    style="background:#fee2e2; color:#dc2626; border:none; padding:5px 8px; border-radius:7px; font-size:11px; font-weight:800; cursor:pointer;">
+                                    🗑️
+                                </button>
+                            </div>
                         </div>
                     `;
                 }).join('');
+
+                // 1-Click Delete for Rejected / Unwanted Client IDs
+                listEl.querySelectorAll('button[data-del-cafe]').forEach(delBtn => {
+                    delBtn.onclick = async () => {
+                        const targetId = delBtn.getAttribute('data-del-cafe');
+                        const targetName = delBtn.getAttribute('data-del-name') || targetId;
+                        if (!targetId || isMainDemoAccount(targetId)) return;
+
+                        if (!confirm(`Delete "${targetName}" (${targetId}) permanently?\n\nAa ID, login ane menu/sales data badhu delete thai jase.`)) {
+                            return;
+                        }
+
+                        delBtn.disabled = true;
+                        delBtn.textContent = '⏳';
+
+                        try {
+                            await firebase.database().ref(`tenants/${targetId}`).remove();
+                            await firebase.database().ref(`cafes/${targetId}`).remove();
+                        } catch (e) {}
+
+                        localStorage.removeItem(`dinepulse_cp_settings_${targetId}`);
+                        localStorage.removeItem(`dinepulse_sub_${targetId}`);
+
+                        if (getActiveCafeId18() === targetId) {
+                            window.location.href = `${getCleanBaseUrl()}?admin=klyntra`;
+                            return;
+                        }
+
+                        const row = delBtn.closest('.dp-tenant-row');
+                        if (row) row.remove();
+                        if (!listEl.querySelector('.dp-tenant-row')) {
+                            listEl.textContent = 'No client outlets created yet.';
+                        }
+                    };
+                });
             }).catch(() => {
                 listEl.textContent = 'Could not load outlets.';
             });
