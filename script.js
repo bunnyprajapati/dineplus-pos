@@ -4040,7 +4040,7 @@ window.renderOwnerDashboard();
 })();
 
 /* ==========================================================================
-   PHASE 18 & 20 (FIXED): 15-DAY TRIAL LOCK + KLYNTRA ADMIN & NEW CAFE CREATOR
+   PHASE 18 & 20 (CLEAN): AUTO-LOCK SUBSCRIPTION + CORNER KLYNTRA MANAGER
    ========================================================================== */
 (function () {
     const MASTER_ADMIN_KEY = 'klyntra';
@@ -4059,7 +4059,10 @@ window.renderOwnerDashboard();
 
     function getActiveCafeId18() {
         const params = new URLSearchParams(window.location.search);
-        return params.get('cafe') || sessionStorage.getItem('dinepulse_active_cafe_id') || 'dinepluspos';
+        return params.get('cafe') ||
+               sessionStorage.getItem('dinepulse_active_cafe_id') ||
+               localStorage.getItem('dinepulse_last_cafe_id') ||
+               'dinepluspos';
     }
 
     function isMainDemoAccount(cafeId) {
@@ -4087,6 +4090,7 @@ window.renderOwnerDashboard();
         localStorage.setItem(`dinepulse_sub_${cafeId}`, JSON.stringify(subObj));
     }
 
+    // 1. Full-Screen Lock Overlay when Trial / Plan Expires
     function showLockScreen18(cafeId, subObj) {
         if (isMainDemoAccount(cafeId)) return;
 
@@ -4094,7 +4098,7 @@ window.renderOwnerDashboard();
         if (!lock) {
             lock = document.createElement('div');
             lock.id = 'dp-sub-lock-overlay';
-            lock.style.cssText = 'position:fixed; inset:0; background:rgba(15,23,42,0.97); z-index:2147483645; display:flex; align-items:center; justify-content:center; padding:18px; font-family:system-ui,-apple-system,sans-serif; backdrop-filter:blur(6px);';
+            lock.style.cssText = 'position:fixed; inset:0; background:rgba(15,23,42,0.97); z-index:2147483640; display:flex; align-items:center; justify-content:center; padding:18px; font-family:system-ui,-apple-system,sans-serif; backdrop-filter:blur(6px);';
             document.body.appendChild(lock);
         }
 
@@ -4106,18 +4110,18 @@ window.renderOwnerDashboard();
 
         lock.innerHTML = `
             <div style="background:#ffffff; max-width:390px; width:100%; border-radius:20px; padding:26px 22px; text-align:center; box-shadow:0 25px 60px rgba(0,0,0,0.5);">
-                <div style="width:56px; height:56px; border-radius:50%; background:#fef2f2; color:#dc2626; display:flex; align-items:center; justify-content:center; font-size:24px; margin:0 auto 12px;">
+                <div style="width:54px; height:54px; border-radius:50%; background:#fef2f2; color:#dc2626; display:flex; align-items:center; justify-content:center; font-size:24px; margin:0 auto 12px;">
                     🔒
                 </div>
                 <div style="display:inline-block; background:#fee2e2; color:#b91c1c; font-size:11px; font-weight:800; padding:3px 10px; border-radius:99px; margin-bottom:8px;">
                     ${(subObj?.planName || '15-DAY FREE TRIAL').toUpperCase()} EXPIRED
                 </div>
-                <h2 style="margin:0 0 8px; font-size:1.22rem; color:#0f172a; font-weight:900;">Subscription Renewal Required</h2>
-                <p style="margin:0 0 16px; font-size:0.85rem; color:#475569; line-height:1.5;">
+                <h2 style="margin:0 0 8px; font-size:1.2rem; color:#0f172a; font-weight:900;">Subscription Renewal Required</h2>
+                <p style="margin:0 0 14px; font-size:0.84rem; color:#475569; line-height:1.5;">
                     DinePlus POS access for <strong>${cafeId}</strong> ended on <strong>${expDateStr}</strong>. Your menu &amp; sales records are safely saved.
                 </p>
 
-                <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:12px; margin-bottom:16px; text-align:left; font-size:0.82rem; color:#334155; line-height:1.6;">
+                <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:12px; margin-bottom:16px; text-align:left; font-size:0.81rem; color:#334155; line-height:1.6;">
                     <div style="font-weight:800; color:#0f172a; margin-bottom:2px;">Choose a Plan (Zero Hardware):</div>
                     <div>• <strong>Stall / Counter Plan:</strong> ₹199/mo or ₹1,499/yr</div>
                     <div>• <strong>Full Cafe Plan:</strong> ₹299/mo or ₹2,499/yr</div>
@@ -4163,7 +4167,6 @@ window.renderOwnerDashboard();
             }
         }
 
-        // Only update DOM if text actually changed (prevents freeze loop)
         if (badge.textContent !== nextText) {
             badge.textContent = nextText;
         }
@@ -4219,49 +4222,126 @@ window.renderOwnerDashboard();
         }
     }
 
-    function openNewCafeCreatorModal() {
-        if (document.getElementById('dp-new-cafe-modal')) return;
+    async function setCafePlanDays(targetCafe, days, planName) {
+        if (isMainDemoAccount(targetCafe)) {
+            alert('Main demo account (dinepluspos) cannot be locked.');
+            return;
+        }
+        const targetTime = days < 0 ? (Date.now() - 60000) : (Date.now() + days * DAY_MS);
+        const payload = { planName, updatedAt: Date.now(), expiresAt: targetTime, unlimited: false };
+        saveLocalSub18(targetCafe, payload);
+        if (typeof firebase !== 'undefined' && firebase.apps.length) {
+            await firebase.database().ref(`tenants/${targetCafe}/subscription`).set(payload).catch(() => {});
+        }
+        if (targetCafe === getActiveCafeId18()) {
+            evaluateSub18(targetCafe, payload);
+        }
+    }
 
-        const overlay = document.createElement('div');
-        overlay.id = 'dp-new-cafe-modal';
-        overlay.style.cssText = 'position:fixed; inset:0; background:rgba(15,23,42,0.85); z-index:2147483647; display:flex; align-items:center; justify-content:center; padding:16px; font-family:system-ui,sans-serif; backdrop-filter:blur(4px);';
+    // 2. Clean Klyntra Super-Admin Modal (Opens ONLY when you tap the corner crown icon)
+    function openKlyntraSuperModal() {
+        const existing = document.getElementById('dp-klyntra-super-modal');
+        if (existing) {
+            existing.remove();
+            return;
+        }
 
-        overlay.innerHTML = `
-            <div style="background:#ffffff; width:100%; max-width:380px; border-radius:18px; padding:22px 20px; box-shadow:0 24px 50px rgba(0,0,0,0.45);">
+        const activeCafe = getActiveCafeId18();
+        const modal = document.createElement('div');
+        modal.id = 'dp-klyntra-super-modal';
+        modal.style.cssText = 'position:fixed; inset:0; background:rgba(15,23,42,0.82); z-index:2147483647; display:flex; align-items:center; justify-content:center; padding:14px; font-family:system-ui,-apple-system,sans-serif; backdrop-filter:blur(4px);';
+
+        modal.innerHTML = `
+            <div style="background:#ffffff; width:100%; max-width:410px; max-height:88vh; overflow-y:auto; border-radius:20px; padding:20px 18px; box-shadow:0 25px 60px rgba(0,0,0,0.5);">
                 <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:14px;">
-                    <h3 style="margin:0; font-size:1.1rem; font-weight:900; color:#0f172a;">➕ Create New Client POS</h3>
-                    <button type="button" id="dp-close-new-cafe" style="border:none; background:#f1f5f9; width:30px; height:30px; border-radius:50%; font-weight:800; cursor:pointer; color:#475569;">✕</button>
+                    <div style="display:flex; align-items:center; gap:8px;">
+                        <span style="background:#0f172a; color:#38bdf8; width:32px; height:32px; border-radius:10px; display:inline-flex; align-items:center; justify-content:center; font-size:15px;">👑</span>
+                        <div>
+                            <div style="font-size:1rem; font-weight:900; color:#0f172a;">Klyntra Master Control</div>
+                            <div style="font-size:11px; color:#64748b; font-weight:700;">Active ID: <span style="color:#0284c7;">${activeCafe}</span></div>
+                        </div>
+                    </div>
+                    <button type="button" id="dp-close-klyntra-modal" style="border:none; background:#f1f5f9; width:32px; height:32px; border-radius:50%; font-weight:800; cursor:pointer; color:#475569;">✕</button>
                 </div>
 
-                <label style="display:block; font-size:11.5px; font-weight:800; color:#334155; margin-bottom:4px;">Shop / Cafe Name</label>
-                <input type="text" id="dp-nc-name" placeholder="e.g. Darbar Mug Pulav"
-                    style="width:100%; box-sizing:border-box; padding:10px 12px; border:1.5px solid #cbd5e1; border-radius:10px; font-size:13.5px; font-weight:700; margin-bottom:12px; outline:none;">
+                <!-- Section A: Current Cafe Lock / Validity -->
+                <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:14px; padding:12px; margin-bottom:14px;">
+                    <div style="font-size:11px; font-weight:800; color:#475569; text-transform:uppercase; margin-bottom:8px;">
+                        1. Current Outlet Subscription (${activeCafe})
+                    </div>
+                    <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin-bottom:8px;">
+                        <button type="button" data-days="15" data-plan="15-Day Free Trial" style="background:#334155; color:#fff; border:none; padding:8px 4px; border-radius:8px; font-size:11.5px; font-weight:800; cursor:pointer;">+15d</button>
+                        <button type="button" data-days="30" data-plan="Monthly Plan" style="background:#0284c7; color:#fff; border:none; padding:8px 4px; border-radius:8px; font-size:11.5px; font-weight:800; cursor:pointer;">+1M</button>
+                        <button type="button" data-days="365" data-plan="1-Year Annual Plan" style="background:#16a34a; color:#fff; border:none; padding:8px 4px; border-radius:8px; font-size:11.5px; font-weight:800; cursor:pointer;">+1Y</button>
+                        <button type="button" data-days="-1" data-plan="Trial / Plan" style="background:#dc2626; color:#fff; border:none; padding:8px 4px; border-radius:8px; font-size:11.5px; font-weight:800; cursor:pointer;">🔒 Lock</button>
+                    </div>
+                    <button type="button" id="dp-modal-copy-link" style="width:100%; background:#ffffff; color:#0f172a; border:1px solid #cbd5e1; padding:8px; border-radius:8px; font-size:12px; font-weight:800; cursor:pointer;">
+                        📋 Copy Clean Link for ${activeCafe}
+                    </button>
+                </div>
 
-                <label style="display:block; font-size:11.5px; font-weight:800; color:#334155; margin-bottom:4px;">Auto-Generated Cafe ID (URL)</label>
-                <input type="text" id="dp-nc-id" placeholder="darbarmugpulav"
-                    style="width:100%; box-sizing:border-box; padding:9px 12px; border:1.5px solid #e2e8f0; background:#f8fafc; border-radius:10px; font-size:13px; font-weight:800; color:#0284c7; margin-bottom:12px; outline:none;">
+                <!-- Section B: Create New Client POS -->
+                <div style="background:#fff7ed; border:1px solid #fed7aa; border-radius:14px; padding:12px; margin-bottom:14px;">
+                    <div style="font-size:11px; font-weight:800; color:#c2410c; text-transform:uppercase; margin-bottom:8px;">
+                        2. Create New Client POS (15-Day Trial)
+                    </div>
+                    <input type="text" id="dp-nc-name" placeholder="e.g. Sweetopia Cafe"
+                        style="width:100%; box-sizing:border-box; padding:9px 11px; border:1.5px solid #cbd5e1; border-radius:9px; font-size:13px; font-weight:700; margin-bottom:8px; background:#fff;">
+                    <input type="text" id="dp-nc-id" placeholder="sweetopiacafe"
+                        style="width:100%; box-sizing:border-box; padding:8px 11px; border:1.5px solid #e2e8f0; border-radius:9px; font-size:12.5px; font-weight:800; color:#0284c7; margin-bottom:8px; background:#f8fafc;">
+                    <select id="dp-nc-mode" style="width:100%; box-sizing:border-box; padding:9px 11px; border:1.5px solid #cbd5e1; border-radius:9px; font-size:12.5px; font-weight:700; background:#fff; margin-bottom:10px;">
+                        <option value="table">🍽️ Full Cafe Plan (With Tables)</option>
+                        <option value="counter">🥡 Stall / Counter Plan (No Tables)</option>
+                    </select>
+                    <button type="button" id="dp-nc-submit"
+                        style="width:100%; background:#f97316; color:#fff; border:none; padding:10px; border-radius:9px; font-size:13px; font-weight:800; cursor:pointer;">
+                        🚀 Create &amp; Open Client POS
+                    </button>
+                </div>
 
-                <label style="display:block; font-size:11.5px; font-weight:800; color:#334155; margin-bottom:4px;">Business Setup Type</label>
-                <select id="dp-nc-mode" style="width:100%; box-sizing:border-box; padding:10px 12px; border:1.5px solid #cbd5e1; border-radius:10px; font-size:13px; font-weight:700; background:#fff; margin-bottom:16px;">
-                    <option value="table">🍽️ Cafe / Restaurant (With Tables)</option>
-                    <option value="counter">🥡 Food Stall / Counter (No Tables - Token)</option>
-                </select>
-
-                <button type="button" id="dp-nc-submit"
-                    style="width:100%; background:#f97316; color:#ffffff; border:none; padding:12px; border-radius:11px; font-size:14px; font-weight:800; cursor:pointer; box-shadow:0 6px 16px rgba(249,115,22,0.35);">
-                    🚀 Create &amp; Open Client POS
-                </button>
+                <!-- Section C: All Client Cafes List -->
+                <div style="border:1px solid #e2e8f0; border-radius:14px; padding:12px;">
+                    <div style="font-size:11px; font-weight:800; color:#475569; text-transform:uppercase; margin-bottom:8px;">
+                        3. All Client Outlets (Live Status)
+                    </div>
+                    <div id="dp-all-tenants-list" style="font-size:12px; color:#64748b;">Loading outlets...</div>
+                </div>
             </div>
         `;
 
-        document.body.appendChild(overlay);
+        document.body.appendChild(modal);
 
-        const nameInp = overlay.querySelector('#dp-nc-name');
-        const idInp = overlay.querySelector('#dp-nc-id');
-        const modeSel = overlay.querySelector('#dp-nc-mode');
-        const submitBtn = overlay.querySelector('#dp-nc-submit');
+        modal.querySelector('#dp-close-klyntra-modal').onclick = () => modal.remove();
+        modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
 
-        overlay.querySelector('#dp-close-new-cafe').onclick = () => overlay.remove();
+        // Current cafe quick plan buttons
+        modal.querySelectorAll('button[data-days]').forEach(btn => {
+            btn.onclick = async () => {
+                const days = Number(btn.getAttribute('data-days'));
+                const planName = btn.getAttribute('data-plan');
+                await setCafePlanDays(activeCafe, days, planName);
+                modal.remove();
+            };
+        });
+
+        // Copy link button
+        const copyBtn = modal.querySelector('#dp-modal-copy-link');
+        copyBtn.onclick = async () => {
+            const cleanUrl = `${getCleanBaseUrl()}?cafe=${encodeURIComponent(activeCafe)}`;
+            try {
+                await navigator.clipboard.writeText(cleanUrl);
+                copyBtn.textContent = '✅ Link Copied!';
+                setTimeout(() => { copyBtn.textContent = `📋 Copy Clean Link for ${activeCafe}`; }, 1800);
+            } catch (e) {
+                prompt('Copy Client Link:', cleanUrl);
+            }
+        };
+
+        // Create New Client logic
+        const nameInp = modal.querySelector('#dp-nc-name');
+        const idInp = modal.querySelector('#dp-nc-id');
+        const modeSel = modal.querySelector('#dp-nc-mode');
+        const submitBtn = modal.querySelector('#dp-nc-submit');
 
         nameInp.addEventListener('input', () => {
             idInp.value = slugifyCafeName(nameInp.value);
@@ -4276,12 +4356,12 @@ window.renderOwnerDashboard();
                 return;
             }
             if (isMainDemoAccount(cleanId)) {
-                alert('This ID is reserved for your main demo. Choose a client name.');
+                alert('This ID is reserved for main demo.');
                 return;
             }
 
             submitBtn.disabled = true;
-            submitBtn.textContent = '⏳ Creating 15-Day Trial...';
+            submitBtn.textContent = '⏳ Creating...';
 
             const settingsPayload = { cafeName: shopName, shopMode: modeSel.value };
             const subPayload = {
@@ -4304,73 +4384,231 @@ window.renderOwnerDashboard();
             window.location.href = `${getCleanBaseUrl()}?cafe=${encodeURIComponent(cleanId)}`;
         };
 
-        setTimeout(() => nameInp.focus(), 100);
-    }
-
-    function mountMasterAdminBar18() {
-        if (!isKlyntraAdmin()) return;
-        if (document.getElementById('dp-master-admin-bar')) return;
-
-        const cafeId = getActiveCafeId18();
-        const bar = document.createElement('div');
-        bar.id = 'dp-master-admin-bar';
-        bar.style.cssText = 'position:fixed; bottom:14px; left:50%; transform:translateX(-50%); background:#0f172a; color:#fff; padding:10px 14px; border-radius:14px; z-index:2147483647; box-shadow:0 16px 40px rgba(0,0,0,0.55); border:1.5px solid #38bdf8; display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:7px; max-width:95vw; font-family:system-ui,sans-serif; font-size:12px;';
-        bar.innerHTML = `
-            <span style="font-weight:800; color:#38bdf8;">👑 Klyntra (${cafeId}):</span>
-            <button type="button" id="dp-open-new-cafe-btn" style="background:#f97316; color:#fff; border:none; padding:6px 10px; border-radius:7px; font-weight:800; cursor:pointer;">➕ New Cafe</button>
-            <button type="button" id="dp-copy-client-link-btn" style="background:#475569; color:#fff; border:none; padding:6px 10px; border-radius:7px; font-weight:700; cursor:pointer;">📋 Copy Link</button>
-            <button type="button" data-days="15" data-plan="15-Day Free Trial" style="background:#334155; color:#fff; border:none; padding:6px 10px; border-radius:7px; font-weight:700; cursor:pointer;">+15d</button>
-            <button type="button" data-days="30" data-plan="Monthly Plan" style="background:#0284c7; color:#fff; border:none; padding:6px 10px; border-radius:7px; font-weight:700; cursor:pointer;">+1M</button>
-            <button type="button" data-days="365" data-plan="1-Year Annual Plan" style="background:#16a34a; color:#fff; border:none; padding:6px 10px; border-radius:7px; font-weight:700; cursor:pointer;">+1Y</button>
-            <button type="button" data-days="-1" data-plan="Trial / Plan" style="background:#dc2626; color:#fff; border:none; padding:6px 10px; border-radius:7px; font-weight:700; cursor:pointer;">🔒 Lock</button>
-        `;
-        document.body.appendChild(bar);
-
-        bar.querySelector('#dp-open-new-cafe-btn').onclick = openNewCafeCreatorModal;
-
-        const copyBtn = bar.querySelector('#dp-copy-client-link-btn');
-        copyBtn.onclick = async () => {
-            const cleanUrl = `${getCleanBaseUrl()}?cafe=${encodeURIComponent(getActiveCafeId18())}`;
-            try {
-                await navigator.clipboard.writeText(cleanUrl);
-                copyBtn.textContent = '✅ Copied!';
-                setTimeout(() => { copyBtn.textContent = '📋 Copy Link'; }, 1800);
-            } catch (e) {
-                prompt('Copy Client Link:', cleanUrl);
-            }
-        };
-
-        bar.querySelectorAll('button[data-days]').forEach(btn => {
-            btn.onclick = async () => {
-                const targetCafe = getActiveCafeId18();
-                if (isMainDemoAccount(targetCafe)) {
-                    alert('Main demo account cannot be locked. Click "➕ New Cafe" to create a client.');
+        // Load all client outlets from Firebase
+        const listEl = modal.querySelector('#dp-all-tenants-list');
+        if (typeof firebase !== 'undefined' && firebase.apps.length) {
+            firebase.database().ref('tenants').once('value').then(snap => {
+                if (!snap.exists()) {
+                    listEl.textContent = 'No client outlets created yet.';
                     return;
                 }
-                const days = Number(btn.getAttribute('data-days'));
-                const planName = btn.getAttribute('data-plan');
-                const targetTime = days < 0 ? (Date.now() - 60000) : (Date.now() + days * DAY_MS);
-                const payload = { planName, updatedAt: Date.now(), expiresAt: targetTime, unlimited: false };
-                saveLocalSub18(targetCafe, payload);
-                if (typeof firebase !== 'undefined' && firebase.apps.length) {
-                    await firebase.database().ref(`tenants/${targetCafe}/subscription`).set(payload).catch(() => {});
+                const data = snap.val() || {};
+                const keys = Object.keys(data).filter(k => !isMainDemoAccount(k));
+                if (!keys.length) {
+                    listEl.textContent = 'No client outlets created yet.';
+                    return;
                 }
-                evaluateSub18(targetCafe, payload);
-            };
-        });
+                listEl.innerHTML = keys.map(cid => {
+                    const t = data[cid] || {};
+                    const cname = t.settings?.cafeName || cid;
+                    const exp = t.subscription?.expiresAt ? Number(t.subscription.expiresAt) : 0;
+                    const daysLeft = exp ? Math.ceil((exp - Date.now()) / DAY_MS) : 15;
+                    const isExpired = exp && Date.now() > exp;
+                    const statusBadge = isExpired
+                        ? `<span style="color:#dc2626; font-weight:800;">🔒 Locked</span>`
+                        : `<span style="color:#16a34a; font-weight:800;">✅ ${daysLeft}d left</span>`;
+                    return `
+                        <div style="display:flex; align-items:center; justify-content:space-between; padding:8px 0; border-bottom:1px solid #f1f5f9;">
+                            <div>
+                                <div style="font-weight:800; color:#0f172a;">${cname}</div>
+                                <div style="font-size:11px; color:#64748b;">ID: ${cid} • ${statusBadge}</div>
+                            </div>
+                            <a href="${getCleanBaseUrl()}?cafe=${encodeURIComponent(cid)}"
+                                style="background:#eff6ff; color:#1d4ed8; text-decoration:none; padding:5px 10px; border-radius:7px; font-size:11px; font-weight:800;">
+                                Open →
+                            </a>
+                        </div>
+                    `;
+                }).join('');
+            }).catch(() => {
+                listEl.textContent = 'Could not load outlets.';
+            });
+        } else {
+            listEl.textContent = 'Offline mode.';
+        }
+    }
+
+    // 3. Sleek Tiny Corner Crown Button (Never blocks Login or Renew buttons!)
+    function mountCornerAdminTrigger() {
+        if (!isKlyntraAdmin()) return;
+        if (document.getElementById('dp-klyntra-corner-btn')) return;
+
+        const btn = document.createElement('button');
+        btn.id = 'dp-klyntra-corner-btn';
+        btn.type = 'button';
+        btn.title = 'Klyntra Master Control';
+        btn.innerHTML = '👑';
+        btn.style.cssText = 'position:fixed; bottom:14px; right:14px; width:42px; height:42px; border-radius:50%; background:#0f172a; color:#38bdf8; border:1.5px solid #38bdf8; font-size:17px; z-index:2147483645; cursor:pointer; box-shadow:0 8px 20px rgba(0,0,0,0.4); display:flex; align-items:center; justify-content:center; opacity:0.9;';
+        btn.onclick = openKlyntraSuperModal;
+        document.body.appendChild(btn);
     }
 
     const cafeId18 = getActiveCafeId18();
     initTrialWatcher18(cafeId18);
     setTimeout(() => {
-        mountMasterAdminBar18();
+        mountCornerAdminTrigger();
         updateControlPanelPlanBadge(getActiveCafeId18(), null);
-    }, 400);
+    }, 350);
 
-    // Safe throttled check (never causes infinite freeze)
     setInterval(() => {
         updateControlPanelPlanBadge(getActiveCafeId18(), null);
     }, 1500);
+})();
+
+/* ==========================================================================
+   PHASE 22 (UPDATED): OFFICIAL DINEPLUS POS APP ICON + DIRECT OUTLET LINK
+   ========================================================================== */
+(function () {
+    let deferredInstallPrompt22 = null;
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        deferredInstallPrompt22 = e;
+    });
+
+    function getCafeId22() {
+        const params = new URLSearchParams(window.location.search);
+        return params.get('cafe') ||
+               sessionStorage.getItem('dinepulse_active_cafe_id') ||
+               localStorage.getItem('dinepulse_last_cafe_id') ||
+               'dinepluspos';
+    }
+
+    function isMainDemo22(cafeId) {
+        const id = (cafeId || '').toLowerCase().trim();
+        return !id || id === 'dinepluspos' || id === 'demo' || id === 'dinepulse_default';
+    }
+
+    function setHeadLink(rel, href, type) {
+        let link = document.querySelector(`link[rel="${rel}"]`);
+        if (!link) {
+            link = document.createElement('link');
+            link.rel = rel;
+            document.head.appendChild(link);
+        }
+        if (type) link.type = type;
+        if (link.href !== href) link.href = href;
+    }
+
+    let lastAppliedAppKey = '';
+    function syncDinePlusAppIconAndUrl() {
+        const cafeId = getCafeId22();
+        const isDemo = isMainDemo22(cafeId);
+
+        // 1. Keep ?cafe=<id> in URL so Home Screen icon opens this exact client's outlet
+        if (!isDemo) {
+            const url = new URL(window.location.href);
+            if (url.searchParams.get('cafe') !== cafeId) {
+                url.searchParams.set('cafe', cafeId);
+                window.history.replaceState({}, '', url.toString());
+            }
+        }
+
+        const appName = 'DinePlus POS';
+        const appIcon = new URL('dineplus-logo.png', window.location.href).href;
+        const startUrl = window.location.href;
+
+        const key = `${cafeId}|${startUrl}`;
+        if (key === lastAppliedAppKey) return;
+        lastAppliedAppKey = key;
+
+        // 2. Always keep DinePlus POS as Phone App Name & Icon
+        document.title = appName;
+        setHeadLink('icon', appIcon, 'image/png');
+        setHeadLink('apple-touch-icon', appIcon);
+
+        // 3. Dynamic Web App Manifest bound to this client's ?cafe=<id> URL
+        const manifestObj = {
+            name: appName,
+            short_name: appName,
+            start_url: startUrl,
+            display: 'standalone',
+            background_color: '#0f172a',
+            theme_color: '#0f172a',
+            icons: [
+                { src: appIcon, sizes: '192x192', type: 'image/png' },
+                { src: appIcon, sizes: '512x512', type: 'image/png' }
+            ]
+        };
+        const manifestHref = 'data:application/manifest+json;charset=utf-8,' + encodeURIComponent(JSON.stringify(manifestObj));
+        setHeadLink('manifest', manifestHref);
+    }
+
+    function openAppIconGuideModal() {
+        if (document.getElementById('dp-app-icon-modal')) return;
+
+        const cafeId = getCafeId22();
+        const modal = document.createElement('div');
+        modal.id = 'dp-app-icon-modal';
+        modal.style.cssText = 'position:fixed; inset:0; background:rgba(15,23,42,0.85); z-index:2147483647; display:flex; align-items:center; justify-content:center; padding:16px; font-family:system-ui,-apple-system,sans-serif; backdrop-filter:blur(4px);';
+
+        modal.innerHTML = `
+            <div style="background:#ffffff; width:100%; max-width:370px; border-radius:20px; padding:22px 20px; text-align:center; box-shadow:0 24px 55px rgba(0,0,0,0.45);">
+                <div style="font-size:11px; font-weight:800; color:#0284c7; text-transform:uppercase; letter-spacing:0.5px; margin-bottom:10px;">
+                    Home Screen App Icon
+                </div>
+
+                <div style="display:inline-flex; flex-direction:column; align-items:center; background:#f8fafc; border:1px solid #e2e8f0; padding:14px 24px; border-radius:16px; margin-bottom:10px;">
+                    <img src="dineplus-logo.png" alt="DinePlus POS" style="width:62px; height:62px; border-radius:15px; object-fit:cover; box-shadow:0 6px 16px rgba(0,0,0,0.18); margin-bottom:8px;">
+                    <span style="font-size:13px; font-weight:800; color:#0f172a;">DinePlus POS</span>
+                </div>
+
+                <div style="font-size:11.5px; color:#64748b; font-weight:700; margin-bottom:12px;">
+                    Linked Outlet ID: <span style="color:#0f172a;">${cafeId}</span>
+                </div>
+
+                <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:12px; text-align:left; font-size:12.5px; color:#334155; line-height:1.6; margin-bottom:14px;">
+                    <div style="margin-bottom:6px;"><strong>📱 Android (Chrome):</strong><br>
+                    Upar jamni baju <strong>⋮ (3 dots)</strong> dabavo → <strong>Add to Home screen</strong> → <strong>Install / Add</strong> par click karo.</div>
+                    <div><strong>🍏 iPhone (Safari):</strong><br>
+                    Niche <strong>Share (⬆️)</strong> icon dabavo → <strong>Add to Home Screen</strong> → <strong>Add</strong> par click karo.</div>
+                </div>
+
+                ${deferredInstallPrompt22 ? `
+                    <button type="button" id="dp-direct-pwa-install" style="width:100%; background:#16a34a; color:#fff; border:none; padding:11px; border-radius:10px; font-size:13.5px; font-weight:800; cursor:pointer; margin-bottom:8px;">
+                        ⚡ Install DinePlus POS App
+                    </button>
+                ` : ''}
+
+                <button type="button" id="dp-close-app-guide" style="width:100%; background:#0f172a; color:#fff; border:none; padding:11px; border-radius:10px; font-size:13px; font-weight:800; cursor:pointer;">
+                    Done
+                </button>
+            </div>
+        `;
+
+        document.body.appendChild(modal);
+        modal.querySelector('#dp-close-app-guide').onclick = () => modal.remove();
+        modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+
+        const directBtn = modal.querySelector('#dp-direct-pwa-install');
+        if (directBtn && deferredInstallPrompt22) {
+            directBtn.onclick = async () => {
+                deferredInstallPrompt22.prompt();
+                await deferredInstallPrompt22.userChoice;
+                deferredInstallPrompt22 = null;
+                modal.remove();
+            };
+        }
+    }
+
+    function injectInstallAppButton() {
+        const menu = document.getElementById('owner-dropdown-menu');
+        if (!menu || menu.querySelector('#dp-install-app-btn')) return;
+
+        const btn = document.createElement('button');
+        btn.id = 'dp-install-app-btn';
+        btn.type = 'button';
+        btn.style.cssText = 'width:100%; text-align:left; background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; padding:10px 12px; border-radius:10px; font-size:13px; font-weight:800; cursor:pointer; margin-top:8px; display:flex; align-items:center; gap:8px;';
+        btn.innerHTML = `<span>📲</span> <span>Create App Icon on Phone</span>`;
+        btn.onclick = openAppIconGuideModal;
+
+        menu.appendChild(btn);
+    }
+
+    setInterval(() => {
+        syncDinePlusAppIconAndUrl();
+        injectInstallAppButton();
+    }, 600);
 })();
 
 // પેજ લોડ થાય ત્યારે બધી આઈટમ્સ બતાવો
