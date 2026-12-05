@@ -4456,10 +4456,286 @@ window.renderOwnerDashboard();
 })();
 
 /* ==========================================================================
-   PHASE 22 (UPDATED): OFFICIAL DINEPLUS POS APP ICON + DIRECT OUTLET LINK
+   PHASE 21 (FIXED): TOP-LEFT CLIENT BRANDING, LOGO UPLOAD & CLEAN CLIENT MENU
    ========================================================================== */
 (function () {
+    function getCafeId21() {
+        const params = new URLSearchParams(window.location.search);
+        return params.get('cafe') ||
+               sessionStorage.getItem('dinepulse_active_cafe_id') ||
+               localStorage.getItem('dinepulse_last_cafe_id') ||
+               'dinepluspos';
+    }
+
+    function isMainDemo21(cafeId) {
+        const id = (cafeId || '').toLowerCase().trim();
+        return !id || id === 'dinepluspos' || id === 'demo' || id === 'dinepulse_default';
+    }
+
+    function getCafeSettings21(cafeId) {
+        try {
+            return JSON.parse(localStorage.getItem(`dinepulse_cp_settings_${cafeId}`) || '{}') || {};
+        } catch (e) {
+            return {};
+        }
+    }
+
+    function saveCafeSettings21(cafeId, patch) {
+        const current = getCafeSettings21(cafeId);
+        const updated = Object.assign({}, current, patch);
+        localStorage.setItem(`dinepulse_cp_settings_${cafeId}`, JSON.stringify(updated));
+        if (typeof firebase !== 'undefined' && firebase.apps.length) {
+            firebase.database().ref(`tenants/${cafeId}/settings`).update(patch).catch(() => {});
+        }
+        return updated;
+    }
+
+    function compressLogoFile21(file, callback) {
+        const reader = new FileReader();
+        reader.onload = function (e) {
+            const img = new Image();
+            img.onload = function () {
+                const canvas = document.createElement('canvas');
+                const size = 160;
+                canvas.width = size;
+                canvas.height = size;
+                const ctx = canvas.getContext('2d');
+                const minSide = Math.min(img.width, img.height);
+                const sx = (img.width - minSide) / 2;
+                const sy = (img.height - minSide) / 2;
+                ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+                callback(canvas.toDataURL('image/png', 0.88));
+            };
+            img.src = e.target.result;
+        };
+        reader.readAsDataURL(file);
+    }
+
+    // Automatically find the exact top-left navbar brand container regardless of class name
+    function findTopLeftBrandContainer() {
+        const marked = document.querySelector('[data-dp-topleft-brand="1"]');
+        if (marked) return marked;
+
+        const candidates = Array.from(document.querySelectorAll('header a, header div, nav a, nav div, [class*="nav"] a, [class*="nav"] div, [class*="header"] a, [class*="header"] div'));
+        for (const el of candidates) {
+            const rect = el.getBoundingClientRect();
+            if (rect.top >= 0 && rect.top < 80 && rect.left >= 0 && rect.left < 220 &&
+                rect.width > 50 && rect.width < 320 && rect.height > 20 && rect.height < 85) {
+                const txt = (el.textContent || '').trim();
+                const hasMedia = el.querySelector('img, svg, i');
+                if (hasMedia && txt.includes('DinePlus')) {
+                    el.setAttribute('data-dp-topleft-brand', '1');
+                    return el;
+                }
+            }
+        }
+        return null;
+    }
+
+    function getLiveCafeName21(cafeId, settings) {
+        const menu = document.getElementById('owner-dropdown-menu');
+        if (menu) {
+            const cpNameInput = Array.from(menu.querySelectorAll('input')).find(inp => {
+                const lbl = inp.previousElementSibling?.textContent || '';
+                return lbl.toLowerCase().includes('cafe brand name');
+            });
+            if (cpNameInput && cpNameInput.value.trim()) {
+                return cpNameInput.value.trim();
+            }
+        }
+        if (settings.cafeName && settings.cafeName.trim()) {
+            return settings.cafeName.trim();
+        }
+        return cafeId;
+    }
+
+    // 1. Replace Top-Left Navbar Logo & Name with Client Cafe's Logo & Name
+    function applyDynamicNavbarBranding21() {
+        const cafeId = getCafeId21();
+        if (isMainDemo21(cafeId)) return; // Keep DinePlus POS on main demo account
+
+        const brandBox = findTopLeftBrandContainer();
+        if (!brandBox) return;
+
+        const settings = getCafeSettings21(cafeId);
+        const liveCafeName = getLiveCafeName21(cafeId, settings);
+        const customLogo = settings.cafeLogo || '';
+
+        const renderKey = `${cafeId}|${liveCafeName}|${customLogo.slice(0, 32)}`;
+        if (brandBox.dataset.renderedKey === renderKey) return;
+        brandBox.dataset.renderedKey = renderKey;
+
+        const initials = liveCafeName.slice(0, 2).toUpperCase();
+        const logoHtml = customLogo
+            ? `<img src="${customLogo}" alt="${liveCafeName}" style="width:36px; height:36px; border-radius:10px; object-fit:cover; border:1.5px solid rgba(255,255,255,0.22); flex-shrink:0;">`
+            : `<span style="display:inline-flex; width:36px; height:36px; border-radius:10px; background:linear-gradient(135deg,#f97316,#ea580c); color:#fff; align-items:center; justify-content:center; font-weight:900; font-size:14px; flex-shrink:0;">${initials}</span>`;
+
+        brandBox.style.display = 'inline-flex';
+        brandBox.style.alignItems = 'center';
+        brandBox.style.gap = '10px';
+        brandBox.innerHTML = `
+            ${logoHtml}
+            <span style="color:#ffffff; font-weight:800; font-size:1.05rem; max-width:190px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                ${liveCafeName}
+            </span>
+        `;
+    }
+
+    // 2. Add Cafe Logo Uploader inside Control Panel
+    function injectCafeLogoUploader21() {
+        const menu = document.getElementById('owner-dropdown-menu');
+        if (!menu || menu.querySelector('#dp-cafe-logo-uploader')) return;
+
+        const cpNameInput = Array.from(menu.querySelectorAll('input')).find(inp => {
+            const lbl = inp.previousElementSibling?.textContent || '';
+            return lbl.toLowerCase().includes('cafe brand name');
+        });
+        if (!cpNameInput) return;
+
+        const cafeId = getCafeId21();
+        const settings = getCafeSettings21(cafeId);
+
+        const box = document.createElement('div');
+        box.id = 'dp-cafe-logo-uploader';
+        box.style.cssText = 'margin:10px 0 12px; padding:10px; background:#f8fafc; border:1px dashed #cbd5e1; border-radius:10px;';
+        box.innerHTML = `
+            <label style="display:block; font-size:11.5px; font-weight:800; color:#334155; margin-bottom:6px;">
+                🖼️ Cafe Logo (Shown in Top-Left Navbar)
+            </label>
+            <div style="display:flex; align-items:center; gap:10px;">
+                <img id="dp-cp-logo-preview" src="${settings.cafeLogo || ''}"
+                    style="width:42px; height:42px; border-radius:10px; object-fit:cover; border:1px solid #cbd5e1; background:#fff; display:${settings.cafeLogo ? 'block' : 'none'};">
+                <label style="flex:1; background:#0f172a; color:#fff; text-align:center; padding:8px 10px; border-radius:8px; font-size:12px; font-weight:700; cursor:pointer;">
+                    📤 Upload Cafe Logo
+                    <input type="file" id="dp-cp-logo-file" accept="image/*" style="display:none;">
+                </label>
+                <button type="button" id="dp-cp-logo-clear"
+                    style="background:#fee2e2; color:#dc2626; border:none; padding:8px 9px; border-radius:8px; font-size:11.5px; font-weight:800; cursor:pointer; display:${settings.cafeLogo ? 'inline-block' : 'none'};">
+                    ✕
+                </button>
+            </div>
+        `;
+
+        cpNameInput.insertAdjacentElement('afterend', box);
+
+        const fileInp = box.querySelector('#dp-cp-logo-file');
+        const previewImg = box.querySelector('#dp-cp-logo-preview');
+        const clearBtn = box.querySelector('#dp-cp-logo-clear');
+
+        fileInp.onchange = function () {
+            const file = fileInp.files && fileInp.files[0];
+            if (!file) return;
+            compressLogoFile21(file, (dataUrl) => {
+                const cid = getCafeId21();
+                saveCafeSettings21(cid, { cafeLogo: dataUrl });
+                previewImg.src = dataUrl;
+                previewImg.style.display = 'block';
+                clearBtn.style.display = 'inline-block';
+                const brandBox = findTopLeftBrandContainer();
+                if (brandBox) brandBox.dataset.renderedKey = '';
+                applyDynamicNavbarBranding21();
+            });
+        };
+
+        clearBtn.onclick = function () {
+            const cid = getCafeId21();
+            saveCafeSettings21(cid, { cafeLogo: '' });
+            previewImg.src = '';
+            previewImg.style.display = 'none';
+            clearBtn.style.display = 'none';
+            const brandBox = findTopLeftBrandContainer();
+            if (brandBox) brandBox.dataset.renderedKey = '';
+            applyDynamicNavbarBranding21();
+        };
+    }
+
+    // 3. Replace "Reset All Demo Data" -> "Reset All Store Data" ONLY on Client Accounts
+    function cleanDemoLabelsForClients21() {
+        const cafeId = getCafeId21();
+        if (isMainDemo21(cafeId)) return; // Main demo keeps "Reset All Demo Data"
+
+        const menu = document.getElementById('owner-dropdown-menu');
+        if (!menu) return;
+
+        const walker = document.createTreeWalker(menu, NodeFilter.SHOW_TEXT, null, false);
+        let node;
+        while ((node = walker.nextNode())) {
+            if (node.nodeValue && node.nodeValue.includes('Reset All Demo Data')) {
+                node.nodeValue = node.nodeValue.replace('Reset All Demo Data', 'Reset All Store Data');
+            }
+        }
+    }
+
+    // 4. Sync client cafeName & cafeLogo from Firebase across devices
+    let watchedCafe21 = '';
+    function syncFirebaseBranding21() {
+        const cid = getCafeId21();
+        if (!cid || isMainDemo21(cid) || cid === watchedCafe21) return;
+        watchedCafe21 = cid;
+
+        if (typeof firebase !== 'undefined' && firebase.apps.length) {
+            firebase.database().ref(`tenants/${cid}/settings`).on('value', snap => {
+                if (snap.exists()) {
+                    const val = snap.val();
+                    const cur = getCafeSettings21(cid);
+                    localStorage.setItem(`dinepulse_cp_settings_${cid}`, JSON.stringify(Object.assign({}, cur, val)));
+                    const brandBox = findTopLeftBrandContainer();
+                    if (brandBox) brandBox.dataset.renderedKey = '';
+                    applyDynamicNavbarBranding21();
+                }
+            });
+
+            // Also check base cafe profile node if cafeName was saved there during signup
+            firebase.database().ref(`cafes/${cid}`).once('value').then(snap => {
+                if (snap.exists()) {
+                    const val = snap.val() || {};
+                    const foundName = val.cafeName || val.name || val.brandName;
+                    if (foundName) {
+                        const cur = getCafeSettings21(cid);
+                        if (!cur.cafeName) {
+                            cur.cafeName = foundName;
+                            localStorage.setItem(`dinepulse_cp_settings_${cid}`, JSON.stringify(cur));
+                            const brandBox = findTopLeftBrandContainer();
+                            if (brandBox) brandBox.dataset.renderedKey = '';
+                            applyDynamicNavbarBranding21();
+                        }
+                    }
+                }
+            }).catch(() => {});
+        }
+    }
+
+    setInterval(() => {
+        syncFirebaseBranding21();
+        applyDynamicNavbarBranding21();
+        injectCafeLogoUploader21();
+        cleanDemoLabelsForClients21();
+    }, 500);
+})();
+
+// //* ==========================================================================
+//    PHASE 22 (AUTO-LOGO FIX): OFFICIAL DINEPLUS POS APP ICON + OUTLET LINK
+//    ========================================================================== */
+
+(function () {
     let deferredInstallPrompt22 = null;
+    const LOGO_CANDIDATES = [
+        'accest/dineplus-logo.png.webp',
+        'accest/dineplus-logo.png',
+        'accest/dineplus-logo.webp',
+        'dineplus-logo.png'
+    ];
+    let resolvedLogoUrl22 = new URL(LOGO_CANDIDATES[0], window.location.href).href;
+
+    // Auto-detect which logo path actually exists on GitHub Pages
+    (function detectWorkingLogo(idx) {
+        if (idx >= LOGO_CANDIDATES.length) return;
+        const testUrl = new URL(LOGO_CANDIDATES[idx], window.location.href).href;
+        const img = new Image();
+        img.onload = () => { resolvedLogoUrl22 = testUrl; };
+        img.onerror = () => detectWorkingLogo(idx + 1);
+        img.src = testUrl;
+    })(0);
 
     window.addEventListener('beforeinstallprompt', (e) => {
         e.preventDefault();
@@ -4495,7 +4771,6 @@ window.renderOwnerDashboard();
         const cafeId = getCafeId22();
         const isDemo = isMainDemo22(cafeId);
 
-        // 1. Keep ?cafe=<id> in URL so Home Screen icon opens this exact client's outlet
         if (!isDemo) {
             const url = new URL(window.location.href);
             if (url.searchParams.get('cafe') !== cafeId) {
@@ -4505,19 +4780,17 @@ window.renderOwnerDashboard();
         }
 
         const appName = 'DinePlus POS';
-        const appIcon = new URL('dineplus-logo.png', window.location.href).href;
+        const appIcon = resolvedLogoUrl22;
         const startUrl = window.location.href;
 
-        const key = `${cafeId}|${startUrl}`;
+        const key = `${cafeId}|${startUrl}|${appIcon}`;
         if (key === lastAppliedAppKey) return;
         lastAppliedAppKey = key;
 
-        // 2. Always keep DinePlus POS as Phone App Name & Icon
         document.title = appName;
-        setHeadLink('icon', appIcon, 'image/png');
+        setHeadLink('icon', appIcon);
         setHeadLink('apple-touch-icon', appIcon);
 
-        // 3. Dynamic Web App Manifest bound to this client's ?cafe=<id> URL
         const manifestObj = {
             name: appName,
             short_name: appName,
@@ -4549,7 +4822,10 @@ window.renderOwnerDashboard();
                 </div>
 
                 <div style="display:inline-flex; flex-direction:column; align-items:center; background:#f8fafc; border:1px solid #e2e8f0; padding:14px 24px; border-radius:16px; margin-bottom:10px;">
-                    <img src="dineplus-logo.png" alt="DinePlus POS" style="width:62px; height:62px; border-radius:15px; object-fit:cover; box-shadow:0 6px 16px rgba(0,0,0,0.18); margin-bottom:8px;">
+                    <img src="${resolvedLogoUrl22}" alt="DinePlus POS"
+                        onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';"
+                        style="width:62px; height:62px; border-radius:15px; object-fit:cover; box-shadow:0 6px 16px rgba(0,0,0,0.18); margin-bottom:8px;">
+                    <div style="display:none; width:62px; height:62px; border-radius:15px; background:#f97316; color:#fff; align-items:center; justify-content:center; font-size:24px; font-weight:900; margin-bottom:8px;">DP</div>
                     <span style="font-size:13px; font-weight:800; color:#0f172a;">DinePlus POS</span>
                 </div>
 
@@ -4610,6 +4886,5 @@ window.renderOwnerDashboard();
         injectInstallAppButton();
     }, 600);
 })();
-
 // પેજ લોડ થાય ત્યારે બધી આઈટમ્સ બતાવો
 renderMenu('All');
