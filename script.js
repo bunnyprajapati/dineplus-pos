@@ -971,23 +971,65 @@ window.renderOwnerDashboard();
     }
 
     // --- 1. Helpers ---
-    function playOrderChime() {
-        if (!cpSettings.soundEnabled) return;
-        try {
-            const ctx = new (window.AudioContext || window.webkitAudioContext)();
-            const osc = ctx.createOscillator();
-            const gain = ctx.createGain();
-            osc.type = 'sine';
-            osc.frequency.setValueAtTime(880, ctx.currentTime);
-            osc.frequency.setValueAtTime(1174.66, ctx.currentTime + 0.12);
-            gain.gain.setValueAtTime(0.15, ctx.currentTime);
-            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
-            osc.connect(gain);
-            gain.connect(ctx.destination);
-            osc.start();
-            osc.stop(ctx.currentTime + 0.45);
-        } catch (e) {}
-    }
+   function playOrderChime() {
+    if (!cpSettings.soundEnabled) return;
+    try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        if (!window._dpAudioCtx) window._dpAudioCtx = new AudioCtx();
+        const ctx = window._dpAudioCtx;
+        if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+
+        const compressor = ctx.createDynamicsCompressor();
+        compressor.threshold.setValueAtTime(-14, ctx.currentTime);
+        compressor.knee.setValueAtTime(12, ctx.currentTime);
+        compressor.ratio.setValueAtTime(8, ctx.currentTime);
+        compressor.attack.setValueAtTime(0.003, ctx.currentTime);
+        compressor.release.setValueAtTime(0.15, ctx.currentTime);
+        compressor.connect(ctx.destination);
+
+        const strikeNote = (startTime, freq, duration, vol) => {
+            const osc1 = ctx.createOscillator();
+            const gain1 = ctx.createGain();
+            osc1.type = 'triangle';
+            osc1.frequency.setValueAtTime(freq, startTime);
+            gain1.gain.setValueAtTime(0.001, startTime);
+            gain1.gain.exponentialRampToValueAtTime(vol, startTime + 0.012);
+            gain1.gain.exponentialRampToValueAtTime(0.0008, startTime + duration);
+            osc1.connect(gain1);
+            gain1.connect(compressor);
+            osc1.start(startTime);
+            osc1.stop(startTime + duration + 0.02);
+
+            const osc2 = ctx.createOscillator();
+            const gain2 = ctx.createGain();
+            osc2.type = 'sine';
+            osc2.frequency.setValueAtTime(freq * 2, startTime);
+            gain2.gain.setValueAtTime(0.001, startTime);
+            gain2.gain.exponentialRampToValueAtTime(vol * 0.55, startTime + 0.008);
+            gain2.gain.exponentialRampToValueAtTime(0.0005, startTime + duration * 0.65);
+            osc2.connect(gain2);
+            gain2.connect(compressor);
+            osc2.start(startTime);
+            osc2.stop(startTime + duration + 0.02);
+        };
+
+        const now = ctx.currentTime + 0.02;
+
+        // Ring 1: Crisp ascending Zomato/Swiggy partner chime
+        strikeNote(now + 0.00, 659.25, 0.35, 0.85);
+        strikeNote(now + 0.12, 880.00, 0.35, 0.90);
+        strikeNote(now + 0.24, 1108.73, 0.45, 0.95);
+        strikeNote(now + 0.36, 1318.51, 0.65, 1.00);
+
+        // Ring 2: Double-burst repeat alert
+        const r2 = now + 0.65;
+        strikeNote(r2 + 0.00, 659.25, 0.35, 0.85);
+        strikeNote(r2 + 0.12, 880.00, 0.35, 0.90);
+        strikeNote(r2 + 0.24, 1108.73, 0.45, 0.95);
+        strikeNote(r2 + 0.36, 1318.51, 0.75, 1.00);
+    } catch (e) {}
+}
         function getOwnerPillElement() {
             const header = document.querySelector('header, nav, .navbar');
                 if (!header) return null;
