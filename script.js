@@ -5657,6 +5657,110 @@ window.renderOwnerDashboard();
         hookKlyntraMasterPlan25();
     }, 500);
 })();
+/* ==========================================================================
+   FINAL GUARD: STOP STALE URL REDIRECT & PERMANENTLY BLOCK DELETED OUTLETS
+   ========================================================================== */
+(function () {
+    function getDeletedIdsList() {
+        try {
+            const list = JSON.parse(localStorage.getItem('dinepulse_deleted_ids') || '[]') || [];
+            if (!list.includes('bunny2571')) list.push('bunny2571');
+            return list.map(x => String(x).toLowerCase().trim());
+        } catch (e) {
+            return ['bunny2571'];
+        }
+    }
+
+    function wipeDeletedFromStorage(deletedIds) {
+        // Scan ALL localStorage & sessionStorage keys and remove any trace of deleted IDs
+        [localStorage, sessionStorage].forEach(store => {
+            try {
+                Object.keys(store).forEach(k => {
+                    if (k === 'dinepulse_deleted_ids') return;
+                    const val = String(store.getItem(k) || '').toLowerCase();
+                    const keyLow = k.toLowerCase();
+                    if (deletedIds.some(id => id && (keyLow.includes(id) || val.includes(id)))) {
+                        store.removeItem(k);
+                    }
+                });
+            } catch (e) {}
+        });
+    }
+
+    const deletedNow = getDeletedIdsList();
+    localStorage.setItem('dinepulse_deleted_ids', JSON.stringify(deletedNow));
+    wipeDeletedFromStorage(deletedNow);
+
+    // 1. Clean current URL immediately if it has a deleted cafe ID
+    const curUrl = new URL(window.location.href);
+    const curCafe = (curUrl.searchParams.get('cafe') || '').toLowerCase().trim();
+    if (curCafe && deletedNow.includes(curCafe)) {
+        curUrl.searchParams.delete('cafe');
+        window.history.replaceState({}, '', curUrl.toString());
+    }
+
+    // 2. Block older scripts from ever pushing a deleted ?cafe= ID back into the URL
+    const origReplaceState = window.history.replaceState.bind(window.history);
+    window.history.replaceState = function (state, title, url) {
+        if (url) {
+            try {
+                const u = new URL(url, window.location.href);
+                const c = (u.searchParams.get('cafe') || '').toLowerCase().trim();
+                if (c && getDeletedIdsList().includes(c)) {
+                    u.searchParams.delete('cafe');
+                    return origReplaceState(state, title, u.toString());
+                }
+            } catch (e) {}
+        }
+        return origReplaceState(state, title, url);
+    };
+
+    // 3. Block background Firebase writes from recreating deleted IDs & hide them from Master list
+    let dbCleaned = false;
+    setInterval(() => {
+        const delList = getDeletedIdsList();
+        wipeDeletedFromStorage(delList);
+
+        // Hide any deleted row from Master Control Section 3 immediately
+        document.querySelectorAll('.dp-tenant-row').forEach(row => {
+            const txt = (row.textContent || '').toLowerCase();
+            if (delList.some(id => id && txt.includes(`id: ${id}`))) {
+                row.remove();
+            }
+        });
+
+        // Remove deleted IDs from Firebase once connected
+        if (!dbCleaned && typeof firebase !== 'undefined' && firebase.apps.length) {
+            dbCleaned = true;
+            delList.forEach(id => {
+                if (id && id !== 'dinepluspos' && id !== 'demo') {
+                    firebase.database().ref(`klyntra_deleted_tenants/${id}`).set(true).catch(() => {});
+                    firebase.database().ref(`tenants/${id}`).remove().catch(() => {});
+                    firebase.database().ref(`cafes/${id}`).remove().catch(() => {});
+                }
+            });
+        }
+    }, 400);
+
+    // 4. If you intentionally create a brand new client in Master Control, allow that new ID
+    document.addEventListener('click', (e) => {
+        const createBtn = e.target.closest('button');
+        if (!createBtn || !(createBtn.textContent || '').includes('Create & Open Client POS')) return;
+        const box = createBtn.parentElement;
+        if (!box) return;
+        const idInp = Array.from(box.querySelectorAll('input')).find(i =>
+            (i.placeholder || '').toLowerCase().includes('sweetopiacafe')
+        );
+        const newId = (idInp?.value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (newId) {
+            const updated = getDeletedIdsList().filter(x => x !== newId);
+            localStorage.setItem('dinepulse_deleted_ids', JSON.stringify(updated));
+            if (typeof firebase !== 'undefined' && firebase.apps.length) {
+                firebase.database().ref(`klyntra_deleted_tenants/${newId}`).remove().catch(() => {});
+            }
+        }
+    }, true);
+})();
 
 // પેજ લોડ થાય ત્યારે બધી આઈટમ્સ બતાવો
 renderMenu('All');
