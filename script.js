@@ -4797,27 +4797,77 @@ window.renderOwnerDashboard();
     }, 500);
 })();
 
-// //* ==========================================================================
-//    PHASE 22 (AUTO-LOGO FIX): OFFICIAL DINEPLUS POS APP ICON + OUTLET LINK
-//    ========================================================================== */
-
+/* ==========================================================================
+   PHASE 22 (V3): FULL-BLEED APP ICON (REDBUS STYLE) + NO-COLLAPSE PAGE GUARD
+   ========================================================================== */
 (function () {
     let deferredInstallPrompt22 = null;
     const LOGO_CANDIDATES = [
         'accest/dineplus-logo.png.webp',
         'accest/dineplus-logo.png',
-        'accest/dineplus-logo.webp',
         'dineplus-logo.png'
     ];
-    let resolvedLogoUrl22 = new URL(LOGO_CANDIDATES[0], window.location.href).href;
+    let rawLogoUrl22 = new URL(LOGO_CANDIDATES[0], window.location.href).href;
+    let fullBleedPngIcon22 = rawLogoUrl22;
 
-    // Auto-detect which logo path actually exists on GitHub Pages
-    (function detectWorkingLogo(idx) {
-        if (idx >= LOGO_CANDIDATES.length) return;
+    // Generate a 512x512 full-bleed vibrant Orange squircle PNG icon so Android/iOS never shrinks it
+    function buildFullBleedAppIcon(imgEl) {
+        try {
+            const canvas = document.createElement('canvas');
+            const size = 512;
+            canvas.width = size;
+            canvas.height = size;
+            const ctx = canvas.getContext('2d');
+
+            // Full-bleed DinePlus Orange background (fills entire Android icon shape edge-to-edge)
+            const grad = ctx.createLinearGradient(0, 0, size, size);
+            grad.addColorStop(0, '#f97316');
+            grad.addColorStop(1, '#ea580c');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, size, size);
+
+            // Center crisp white rounded badge + logo inside Android safe-zone
+            const pad = 96;
+            const boxSize = size - pad * 2;
+            const radius = 64;
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.roundRect(pad, pad, boxSize, boxSize, radius);
+            ctx.fill();
+
+            if (imgEl && imgEl.complete && imgEl.naturalWidth > 0) {
+                ctx.save();
+                ctx.beginPath();
+                ctx.roundRect(pad + 12, pad + 12, boxSize - 24, boxSize - 24, radius - 10);
+                ctx.clip();
+                ctx.drawImage(imgEl, pad + 12, pad + 12, boxSize - 24, boxSize - 24);
+                ctx.restore();
+            } else {
+                ctx.fillStyle = '#0f172a';
+                ctx.font = '900 130px system-ui, sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('DP', size / 2, size / 2 + 8);
+            }
+
+            fullBleedPngIcon22 = canvas.toDataURL('image/png');
+            lastAppliedAppKey = ''; // Force manifest refresh with crisp 512x512 PNG
+        } catch (e) {}
+    }
+
+    (function detectAndBuildIcon(idx) {
+        if (idx >= LOGO_CANDIDATES.length) {
+            buildFullBleedAppIcon(null);
+            return;
+        }
         const testUrl = new URL(LOGO_CANDIDATES[idx], window.location.href).href;
         const img = new Image();
-        img.onload = () => { resolvedLogoUrl22 = testUrl; };
-        img.onerror = () => detectWorkingLogo(idx + 1);
+        img.crossOrigin = 'anonymous';
+        img.onload = () => {
+            rawLogoUrl22 = testUrl;
+            buildFullBleedAppIcon(img);
+        };
+        img.onerror = () => detectAndBuildIcon(idx + 1);
         img.src = testUrl;
     })(0);
 
@@ -4864,15 +4914,15 @@ window.renderOwnerDashboard();
         }
 
         const appName = 'DinePlus POS';
-        const appIcon = resolvedLogoUrl22;
+        const appIcon = fullBleedPngIcon22;
         const startUrl = window.location.href;
 
-        const key = `${cafeId}|${startUrl}|${appIcon}`;
+        const key = `${cafeId}|${startUrl}|${appIcon.slice(0, 48)}`;
         if (key === lastAppliedAppKey) return;
         lastAppliedAppKey = key;
 
         document.title = appName;
-        setHeadLink('icon', appIcon);
+        setHeadLink('icon', appIcon, 'image/png');
         setHeadLink('apple-touch-icon', appIcon);
 
         const manifestObj = {
@@ -4880,15 +4930,39 @@ window.renderOwnerDashboard();
             short_name: appName,
             start_url: startUrl,
             display: 'standalone',
-            background_color: '#0f172a',
+            background_color: '#f97316',
             theme_color: '#0f172a',
             icons: [
-                { src: appIcon, sizes: '192x192', type: 'image/png' },
-                { src: appIcon, sizes: '512x512', type: 'image/png' }
+                { src: appIcon, sizes: '192x192', type: 'image/png', purpose: 'any maskable' },
+                { src: appIcon, sizes: '512x512', type: 'image/png', purpose: 'any maskable' }
             ]
         };
         const manifestHref = 'data:application/manifest+json;charset=utf-8,' + encodeURIComponent(JSON.stringify(manifestObj));
         setHeadLink('manifest', manifestHref);
+    }
+
+    // POINT 4 FIX: Prevent middle body from ever collapsing so footer never jumps up
+    function preventLayoutCollapse22() {
+        const footer = document.querySelector('footer, .dp-footer');
+        if (!footer) return;
+
+        // Ensure main wrapper always maintains minimum height
+        const mainWrap = document.querySelector('main') || footer.previousElementSibling;
+        if (mainWrap && mainWrap.tagName !== 'HEADER' && mainWrap.tagName !== 'NAV') {
+            mainWrap.style.minHeight = '72vh';
+        }
+
+        const footerTop = footer.getBoundingClientRect().top;
+        // If footer jumped right below top navbar (collapsed state), restore active tab view automatically
+        if (footerTop > 0 && footerTop < 250) {
+            const tabBtns = Array.from(document.querySelectorAll('button, a')).filter(el => {
+                const t = (el.textContent || '').trim();
+                return t === 'Customer Menu' || t === 'Menu' || t === 'Owner Dashboard' || t === 'Inventory';
+            });
+            if (tabBtns.length > 0) {
+                tabBtns[0].click();
+            }
+        }
     }
 
     function openAppIconGuideModal() {
@@ -4906,10 +4980,8 @@ window.renderOwnerDashboard();
                 </div>
 
                 <div style="display:inline-flex; flex-direction:column; align-items:center; background:#f8fafc; border:1px solid #e2e8f0; padding:14px 24px; border-radius:16px; margin-bottom:10px;">
-                    <img src="${resolvedLogoUrl22}" alt="DinePlus POS"
-                        onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';"
-                        style="width:62px; height:62px; border-radius:15px; object-fit:cover; box-shadow:0 6px 16px rgba(0,0,0,0.18); margin-bottom:8px;">
-                    <div style="display:none; width:62px; height:62px; border-radius:15px; background:#f97316; color:#fff; align-items:center; justify-content:center; font-size:24px; font-weight:900; margin-bottom:8px;">DP</div>
+                    <img src="${fullBleedPngIcon22}" alt="DinePlus POS"
+                        style="width:64px; height:64px; border-radius:16px; object-fit:cover; box-shadow:0 6px 16px rgba(249,115,22,0.35); margin-bottom:8px;">
                     <span style="font-size:13px; font-weight:800; color:#0f172a;">DinePlus POS</span>
                 </div>
 
@@ -4919,9 +4991,9 @@ window.renderOwnerDashboard();
 
                 <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:12px; text-align:left; font-size:12.5px; color:#334155; line-height:1.6; margin-bottom:14px;">
                     <div style="margin-bottom:6px;"><strong>📱 Android (Chrome):</strong><br>
-                    Upar jamni baju <strong>⋮ (3 dots)</strong> dabavo → <strong>Add to Home screen</strong> → <strong>Install / Add</strong> par click karo.</div>
+                    Pehla juno icon remove karo → upar <strong>⋮ (3 dots)</strong> dabavo → <strong>Add to Home screen</strong> → <strong>Install / Add</strong> karo.</div>
                     <div><strong>🍏 iPhone (Safari):</strong><br>
-                    Niche <strong>Share (⬆️)</strong> icon dabavo → <strong>Add to Home Screen</strong> → <strong>Add</strong> par click karo.</div>
+                    Niche <strong>Share (⬆️)</strong> dabavo → <strong>Add to Home Screen</strong> → <strong>Add</strong> karo.</div>
                 </div>
 
                 ${deferredInstallPrompt22 ? `
@@ -4968,7 +5040,402 @@ window.renderOwnerDashboard();
     setInterval(() => {
         syncDinePlusAppIconAndUrl();
         injectInstallAppButton();
+        preventLayoutCollapse22();
     }, 600);
 })();
+
+/* ==========================================================================
+   PHASE 23: RAW MATERIAL INVENTORY + MASTER PASSWORD + FORGOT PASSWORD
+   ========================================================================== */
+(function () {
+    function getCafeId24() {
+        const params = new URLSearchParams(window.location.search);
+        return params.get('cafe') ||
+               sessionStorage.getItem('dinepulse_active_cafe_id') ||
+               localStorage.getItem('dinepulse_last_cafe_id') ||
+               'dinepluspos';
+    }
+
+    function saveClientPassword24(cafeId, newPass) {
+        const cid = (cafeId || '').toLowerCase().trim();
+        const pwd = (newPass || '').trim();
+        if (!cid || !pwd) return;
+
+        // Save in localStorage auth records
+        localStorage.setItem(`dinepulse_pwd_${cid}`, pwd);
+        try {
+            const cafesMap = JSON.parse(localStorage.getItem('dinepulse_cafes') || '{}');
+            if (!cafesMap[cid]) cafesMap[cid] = { id: cid, cafeName: cid };
+            cafesMap[cid].password = pwd;
+            localStorage.setItem('dinepulse_cafes', JSON.stringify(cafesMap));
+        } catch (e) {}
+
+        // Save in Firebase so client can login from any mobile/laptop
+        if (typeof firebase !== 'undefined' && firebase.apps.length) {
+            firebase.database().ref(`cafes/${cid}`).update({ password: pwd }).catch(() => {});
+            firebase.database().ref(`tenants/${cid}/auth`).update({ password: pwd }).catch(() => {});
+        }
+    }
+
+    /* ----------------------------------------------------------------------
+       1. POINT 2: RAW MATERIAL / KITCHEN STOCK SECTION INSIDE INVENTORY
+       ---------------------------------------------------------------------- */
+    let rawMaterialsCache24 = {};
+    let watchedRawCafe24 = '';
+
+    function loadRawMaterials24(cid) {
+        try {
+            rawMaterialsCache24[cid] = JSON.parse(localStorage.getItem(`dinepulse_raw_${cid}`) || '[]') || [];
+        } catch (e) {
+            rawMaterialsCache24[cid] = [];
+        }
+
+        if (cid !== watchedRawCafe24 && typeof firebase !== 'undefined' && firebase.apps.length) {
+            watchedRawCafe24 = cid;
+            firebase.database().ref(`tenants/${cid}/rawMaterials`).on('value', snap => {
+                if (snap.exists()) {
+                    const val = snap.val();
+                    const list = Array.isArray(val) ? val : Object.values(val || {});
+                    rawMaterialsCache24[cid] = list.filter(Boolean);
+                    localStorage.setItem(`dinepulse_raw_${cid}`, JSON.stringify(rawMaterialsCache24[cid]));
+                    renderRawMaterialsList24();
+                }
+            });
+        }
+    }
+
+    function saveRawMaterials24(cid, list) {
+        rawMaterialsCache24[cid] = list;
+        localStorage.setItem(`dinepulse_raw_${cid}`, JSON.stringify(list));
+        if (typeof firebase !== 'undefined' && firebase.apps.length) {
+            firebase.database().ref(`tenants/${cid}/rawMaterials`).set(list).catch(() => {});
+        }
+        renderRawMaterialsList24();
+    }
+
+    function renderRawMaterialsList24() {
+        const listBox = document.getElementById('dp-raw-mat-list');
+        if (!listBox) return;
+
+        const cid = getCafeId24();
+        const items = rawMaterialsCache24[cid] || [];
+
+        if (!items.length) {
+            listBox.innerHTML = `<div style="text-align:center; padding:16px; color:#64748b; font-size:12.5px;">No raw materials added yet. Add Milk, Coffee, Cheese, Cups, etc. above.</div>`;
+            return;
+        }
+
+        listBox.innerHTML = items.map((item, idx) => {
+            const qty = Number(item.qty) || 0;
+            const alertLvl = Number(item.minAlert) || 0;
+            const isOut = qty <= 0;
+            const isLow = !isOut && qty <= alertLvl;
+            const badge = isOut
+                ? `<span style="background:#fee2e2; color:#dc2626; padding:2px 7px; border-radius:6px; font-size:10.5px; font-weight:800;">OUT OF STOCK</span>`
+                : isLow
+                    ? `<span style="background:#fef3c7; color:#d97706; padding:2px 7px; border-radius:6px; font-size:10.5px; font-weight:800;">LOW STOCK</span>`
+                    : `<span style="background:#dcfce7; color:#15803d; padding:2px 7px; border-radius:6px; font-size:10.5px; font-weight:800;">IN STOCK</span>`;
+
+            return `
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 0; border-bottom:1px solid #f1f5f9;">
+                    <div style="min-width:0; flex:1;">
+                        <div style="font-weight:800; color:#0f172a; font-size:13.5px;">${item.name}</div>
+                        <div style="font-size:11.5px; color:#64748b; margin-top:2px;">
+                            Stock: <strong style="color:#0f172a;">${qty} ${item.unit}</strong> • ${badge}
+                        </div>
+                    </div>
+                    <div style="display:flex; align-items:center; gap:5px; flex-shrink:0;">
+                        <button type="button" data-raw-act="dec" data-idx="${idx}" style="width:28px; height:28px; border-radius:7px; border:1px solid #cbd5e1; background:#f8fafc; font-weight:900; cursor:pointer;">-</button>
+                        <button type="button" data-raw-act="inc" data-idx="${idx}" style="width:28px; height:28px; border-radius:7px; border:1px solid #cbd5e1; background:#f8fafc; font-weight:900; cursor:pointer;">+</button>
+                        <button type="button" data-raw-act="del" data-idx="${idx}" style="width:28px; height:28px; border-radius:7px; border:none; background:#fee2e2; color:#dc2626; font-weight:800; cursor:pointer;">✕</button>
+                    </div>
+                </div>
+            `;
+        }).join('');
+
+        listBox.querySelectorAll('button[data-raw-act]').forEach(btn => {
+            btn.onclick = () => {
+                const idx = Number(btn.getAttribute('data-idx'));
+                const act = btn.getAttribute('data-raw-act');
+                const arr = [...(rawMaterialsCache24[cid] || [])];
+                if (!arr[idx]) return;
+                if (act === 'inc') arr[idx].qty = Math.round((Number(arr[idx].qty) + 1) * 100) / 100;
+                if (act === 'dec') arr[idx].qty = Math.max(0, Math.round((Number(arr[idx].qty) - 1) * 100) / 100);
+                if (act === 'del') {
+                    if (!confirm(`Remove "${arr[idx].name}" from raw materials?`)) return;
+                    arr.splice(idx, 1);
+                }
+                saveRawMaterials24(cid, arr);
+            };
+        });
+    }
+
+    function injectRawMaterialInventory24() {
+        if (document.getElementById('dp-raw-material-section')) return;
+
+        // Locate the "Menu & Stock Inventory" heading
+        const headings = Array.from(document.querySelectorAll('h1, h2, h3'));
+        const invHeading = headings.find(h => (h.textContent || '').includes('Menu & Stock Inventory'));
+        if (!invHeading) return;
+
+        const container = invHeading.parentElement;
+        if (!container) return;
+
+        const cid = getCafeId24();
+        loadRawMaterials24(cid);
+
+        const card = document.createElement('div');
+        card.id = 'dp-raw-material-section';
+        card.style.cssText = 'background:#ffffff; border:1px solid #e2e8f0; border-radius:18px; padding:18px 16px; margin:18px 0; box-shadow:0 4px 14px rgba(15,23,42,0.05); font-family:system-ui,-apple-system,sans-serif;';
+        card.innerHTML = `
+            <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;">
+                <h3 style="margin:0; font-size:17px; font-weight:900; color:#0f172a;">🧂 Raw Material / Kitchen Stock</h3>
+                <span style="background:#eff6ff; color:#1d4ed8; font-size:11px; font-weight:800; padding:3px 9px; border-radius:999px;">Kitchen Inventory</span>
+            </div>
+            <p style="margin:0 0 12px; font-size:12.5px; color:#64748b;">Track Milk, Coffee Beans, Cheese, Sauces & Packaging separately from menu items.</p>
+
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:12px; background:#f8fafc; padding:10px; border-radius:12px; border:1px solid #e2e8f0;">
+                <input id="dp-raw-name" type="text" placeholder="Material (e.g. Milk, Cheese)"
+                    style="grid-column:span 2; padding:9px 11px; border:1px solid #cbd5e1; border-radius:9px; font-size:13px;">
+                <input id="dp-raw-qty" type="number" step="0.5" placeholder="Stock Qty (e.g. 10)"
+                    style="padding:9px 11px; border:1px solid #cbd5e1; border-radius:9px; font-size:13px;">
+                <select id="dp-raw-unit" style="padding:9px 11px; border:1px solid #cbd5e1; border-radius:9px; font-size:13px; background:#fff;">
+                    <option value="kg">kg (Kilogram)</option>
+                    <option value="gm">gm (Grams)</option>
+                    <option value="L">L (Litre)</option>
+                    <option value="ml">ml</option>
+                    <option value="pcs">pcs (Pieces)</option>
+                    <option value="pkt">pkt (Packets)</option>
+                </select>
+                <input id="dp-raw-alert" type="number" step="0.5" placeholder="Low Alert Qty (e.g. 2)"
+                    style="padding:9px 11px; border:1px solid #cbd5e1; border-radius:9px; font-size:13px;">
+                <button id="dp-raw-add-btn" type="button"
+                    style="background:#0f172a; color:#fff; border:none; border-radius:9px; font-size:13px; font-weight:800; cursor:pointer; padding:9px;">
+                    + Add Material
+                </button>
+            </div>
+
+            <div id="dp-raw-mat-list"></div>
+        `;
+
+        container.appendChild(card);
+        renderRawMaterialsList24();
+
+        card.querySelector('#dp-raw-add-btn').onclick = () => {
+            const nameEl = card.querySelector('#dp-raw-name');
+            const qtyEl = card.querySelector('#dp-raw-qty');
+            const unitEl = card.querySelector('#dp-raw-unit');
+            const alertEl = card.querySelector('#dp-raw-alert');
+
+            const name = nameEl.value.trim();
+            const qty = parseFloat(qtyEl.value);
+            if (!name || isNaN(qty)) {
+                alert('Please enter Material Name and Stock Quantity.');
+                return;
+            }
+            const curCid = getCafeId24();
+            const list = [...(rawMaterialsCache24[curCid] || [])];
+            list.push({
+                name,
+                qty,
+                unit: unitEl.value || 'kg',
+                minAlert: parseFloat(alertEl.value) || 2
+            });
+            saveRawMaterials24(curCid, list);
+            nameEl.value = '';
+            qtyEl.value = '';
+            alertEl.value = '';
+        };
+    }
+
+    /* ----------------------------------------------------------------------
+       2. POINT 3: ADD CLIENT PASSWORD FIELD IN KLYNTRA MASTER CONTROL
+       ---------------------------------------------------------------------- */
+    function enhanceKlyntraMasterModal24() {
+        const createBtn = Array.from(document.querySelectorAll('button')).find(b =>
+            (b.textContent || '').includes('Create & Open Client POS')
+        );
+        if (!createBtn || document.getElementById('dp-mc-password-wrap')) return;
+
+        const parentBox = createBtn.parentElement;
+        if (!parentBox) return;
+
+        // Inject Password field right above "Create & Open Client POS"
+        const pwdWrap = document.createElement('div');
+        pwdWrap.id = 'dp-mc-password-wrap';
+        pwdWrap.style.cssText = 'margin-bottom:10px;';
+        pwdWrap.innerHTML = `
+            <input id="dp-mc-client-pass" type="text" placeholder="Set Client Login Password (e.g. 1234)"
+                style="width:100%; box-sizing:border-box; padding:10px 12px; border:1.5px solid #fdba74; border-radius:10px; font-size:13.5px; font-weight:700; background:#fff; color:#0f172a;">
+        `;
+        createBtn.insertAdjacentElement('beforebegin', pwdWrap);
+
+        // Capture ID & Password on click
+        createBtn.addEventListener('click', () => {
+            const inputs = Array.from(parentBox.querySelectorAll('input'));
+            const idInput = inputs.find(i => i.id !== 'dp-mc-client-pass' && (i.placeholder || '').toLowerCase().includes('sweetopiacafe'));
+            const passInput = document.getElementById('dp-mc-client-pass');
+
+            const newId = (idInput?.value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+            const chosenPass = (passInput?.value || '').trim() || '1234';
+
+            if (newId) {
+                saveClientPassword24(newId, chosenPass);
+                alert(`✅ Client Created!\n\nCafe User ID: ${newId}\nPassword: ${chosenPass}\n\nShare this ID & Password with the cafe owner.`);
+            }
+        }, true);
+
+        // Also allow changing password for the currently active outlet in Section 1
+        const activeCid = getCafeId24();
+        if (activeCid && activeCid !== 'dinepluspos') {
+            const curPass = localStorage.getItem(`dinepulse_pwd_${activeCid}`) || '';
+            const resetBar = document.createElement('div');
+            resetBar.style.cssText = 'margin-top:8px; display:flex; gap:6px;';
+            resetBar.innerHTML = `
+                <input id="dp-mc-edit-pass" type="text" value="${curPass}" placeholder="Set / Reset Password for ${activeCid}"
+                    style="flex:1; padding:7px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:12px;">
+                <button id="dp-mc-save-pass" type="button"
+                    style="background:#0f172a; color:#fff; border:none; padding:7px 11px; border-radius:8px; font-size:11.5px; font-weight:800; cursor:pointer;">
+                    Save Pass
+                </button>
+            `;
+            pwdWrap.parentElement.parentElement.insertBefore(resetBar, pwdWrap.parentElement);
+
+            resetBar.querySelector('#dp-mc-save-pass').onclick = () => {
+                const p = resetBar.querySelector('#dp-mc-edit-pass').value.trim();
+                if (!p) return alert('Enter a new password first.');
+                saveClientPassword24(activeCid, p);
+                alert(`✅ Password updated for "${activeCid}"!`);
+            };
+        }
+    }
+
+    /* ----------------------------------------------------------------------
+       3. POINT 6: FORGOT PASSWORD ON LOGIN PORTAL + CLOUD PASSWORD CHECK
+       ---------------------------------------------------------------------- */
+    function injectForgotPassword24() {
+        const unlockBtn = Array.from(document.querySelectorAll('button')).find(b =>
+            (b.textContent || '').includes('Unlock POS Dashboard')
+        );
+        if (!unlockBtn || document.getElementById('dp-forgot-pwd-link')) return;
+
+        const card = unlockBtn.parentElement;
+        if (!card) return;
+
+        const inputs = Array.from(card.querySelectorAll('input'));
+        const idInput = inputs[0];
+        const passInput = inputs[1];
+
+        // Support logging in with Master-set / Reset password from Firebase or localStorage
+        unlockBtn.addEventListener('click', async (e) => {
+            const enteredId = (idInput?.value || '').toLowerCase().trim();
+            const enteredPwd = (passInput?.value || '').trim();
+            if (!enteredId || !enteredPwd) return;
+
+            let savedPwd = localStorage.getItem(`dinepulse_pwd_${enteredId}`) || '';
+            if (!savedPwd && typeof firebase !== 'undefined' && firebase.apps.length) {
+                try {
+                    const snap = await firebase.database().ref(`cafes/${enteredId}/password`).once('value');
+                    if (snap.exists()) savedPwd = String(snap.val() || '');
+                } catch (err) {}
+            }
+
+            if (savedPwd && savedPwd === enteredPwd) {
+                e.stopImmediatePropagation();
+                e.preventDefault();
+                sessionStorage.setItem('dinepulse_active_cafe_id', enteredId);
+                localStorage.setItem('dinepulse_last_cafe_id', enteredId);
+                const url = new URL(window.location.href);
+                url.searchParams.set('cafe', enteredId);
+                window.location.href = url.toString();
+            }
+        }, true);
+
+        const linkWrap = document.createElement('div');
+        linkWrap.style.cssText = 'text-align:right; margin:6px 0 12px;';
+        linkWrap.innerHTML = `
+            <button id="dp-forgot-pwd-link" type="button"
+                style="background:none; border:none; color:#ea580c; font-size:12.5px; font-weight:800; cursor:pointer; padding:0;">
+                Forgot Password?
+            </button>
+        `;
+        unlockBtn.insertAdjacentElement('beforebegin', linkWrap);
+
+        linkWrap.querySelector('#dp-forgot-pwd-link').onclick = () => {
+            if (document.getElementById('dp-forgot-box')) return;
+
+            const box = document.createElement('div');
+            box.id = 'dp-forgot-box';
+            box.style.cssText = 'margin-top:14px; padding:14px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:14px; text-align:left;';
+            box.innerHTML = `
+                <div style="font-size:13px; font-weight:900; color:#0f172a; margin-bottom:4px;">🔑 Reset Cafe Password</div>
+                <div style="font-size:11.5px; color:#64748b; margin-bottom:10px;">Enter your Cafe User ID & registered WhatsApp number to set a new password.</div>
+
+                <input id="dp-fp-id" type="text" value="${idInput?.value || ''}" placeholder="Cafe User ID"
+                    style="width:100%; box-sizing:border-box; padding:9px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:12.5px; margin-bottom:8px;">
+                <input id="dp-fp-phone" type="tel" placeholder="Registered Phone / WhatsApp No."
+                    style="width:100%; box-sizing:border-box; padding:9px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:12.5px; margin-bottom:8px;">
+                <input id="dp-fp-newpass" type="text" placeholder="Enter New Password"
+                    style="width:100%; box-sizing:border-box; padding:9px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:12.5px; margin-bottom:10px;">
+
+                <button id="dp-fp-submit" type="button"
+                    style="width:100%; background:#0f172a; color:#fff; border:none; padding:10px; border-radius:9px; font-size:12.5px; font-weight:800; cursor:pointer; margin-bottom:8px;">
+                    ✅ Verify & Update Password
+                </button>
+
+                <a id="dp-fp-wa" href="https://wa.me/919737903340?text=Hello%20Klyntra%20Support%2C%20I%20forgot%20my%20DinePlus%20POS%20password.%20Please%20help%20reset%20it." target="_blank"
+                    style="display:block; text-align:center; font-size:11.5px; font-weight:800; color:#16a34a; text-decoration:none;">
+                    Need Help? Reset via Klyntra WhatsApp →
+                </a>
+            `;
+            card.appendChild(box);
+
+            box.querySelector('#dp-fp-submit').onclick = async () => {
+                const cid = box.querySelector('#dp-fp-id').value.toLowerCase().trim();
+                const phone = box.querySelector('#dp-fp-phone').value.replace(/\D/g, '').slice(-10);
+                const newPwd = box.querySelector('#dp-fp-newpass').value.trim();
+
+                if (!cid || phone.length < 10 || !newPwd) {
+                    alert('Please enter Cafe User ID, 10-digit Registered Phone Number, and New Password.');
+                    return;
+                }
+
+                let registeredPhone = '';
+                try {
+                    const localSet = JSON.parse(localStorage.getItem(`dinepulse_cp_settings_${cid}`) || '{}');
+                    registeredPhone = String(localSet.whatsapp || localSet.phone || '').replace(/\D/g, '').slice(-10);
+                } catch (e) {}
+
+                if (!registeredPhone && typeof firebase !== 'undefined' && firebase.apps.length) {
+                    try {
+                        const s1 = await firebase.database().ref(`tenants/${cid}/settings`).once('value');
+                        const v1 = s1.val() || {};
+                        const s2 = await firebase.database().ref(`cafes/${cid}`).once('value');
+                        const v2 = s2.val() || {};
+                        registeredPhone = String(v1.whatsapp || v1.phone || v2.whatsapp || v2.phone || '').replace(/\D/g, '').slice(-10);
+                    } catch (e) {}
+                }
+
+                if (!registeredPhone || registeredPhone !== phone) {
+                    alert('❌ Phone number did not match our records for this Cafe ID.\n\nClick "Reset via Klyntra WhatsApp" below for instant support.');
+                    return;
+                }
+
+                saveClientPassword24(cid, newPwd);
+                alert(`✅ Password changed successfully for "${cid}"!\nNow login with your new password.`);
+                if (idInput) idInput.value = cid;
+                if (passInput) passInput.value = newPwd;
+                box.remove();
+            };
+        };
+    }
+
+    setInterval(() => {
+        injectRawMaterialInventory24();
+        enhanceKlyntraMasterModal24();
+        injectForgotPassword24();
+    }, 600);
+})();
+
 // પેજ લોડ થાય ત્યારે બધી આઈટમ્સ બતાવો
 renderMenu('All');
