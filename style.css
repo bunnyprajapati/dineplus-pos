@@ -2515,3 +2515,81 @@
         font-size: 0.7rem;
     }
 }
+
+/* ==========================================================================
+   RAW MATERIAL / KITCHEN STOCK - MOBILE RESPONSIVE CSS
+   ========================================================================== */
+#dp-raw-material-section,
+#dp-raw-material-section * {
+    box-sizing: border-box !important;
+}
+
+#dp-raw-material-section {
+    width: 100% !important;
+    max-width: 100% !important;
+    overflow-x: hidden !important;
+}
+
+#dp-raw-material-section input,
+#dp-raw-material-section select,
+#dp-raw-material-section button {
+    min-width: 0 !important;
+    max-width: 100% !important;
+}
+
+@media (max-width: 600px) {
+    #dp-raw-material-section {
+        padding: 14px 12px !important;
+        margin: 14px 0 !important;
+        border-radius: 14px !important;
+    }
+
+    #dp-raw-material-section > div:first-child {
+        flex-wrap: wrap !important;
+        gap: 6px !important;
+    }
+
+    #dp-raw-material-section > div:first-child h3 {
+        font-size: 15.5px !important;
+    }
+
+    /* Input form grid neatly fits mobile screen */
+    #dp-raw-material-section > div:nth-of-type(2) {
+        grid-template-columns: 1fr 1fr !important;
+        gap: 8px !important;
+        padding: 10px !important;
+    }
+
+    #dp-raw-name {
+        grid-column: span 2 !important;
+        width: 100% !important;
+        font-size: 14px !important;
+    }
+
+    #dp-raw-qty,
+    #dp-raw-unit,
+    #dp-raw-alert {
+        width: 100% !important;
+        font-size: 13.5px !important;
+        padding: 9px 8px !important;
+    }
+
+    #dp-raw-add-btn {
+        grid-column: span 2 !important;
+        width: 100% !important;
+        padding: 11px !important;
+        font-size: 13.5px !important;
+    }
+
+    /* Stock item row & touch-friendly +/- buttons */
+    #dp-raw-mat-list > div {
+        padding: 10px 2px !important;
+        gap: 8px !important;
+    }
+
+    #dp-raw-mat-list button[data-raw-act] {
+        width: 32px !important;
+        height: 32px !important;
+        font-size: 14px !important;
+    }
+}

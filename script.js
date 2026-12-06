@@ -4798,78 +4798,69 @@ window.renderOwnerDashboard();
 })();
 
 /* ==========================================================================
-   PHASE 22 (V3): FULL-BLEED APP ICON (REDBUS STYLE) + NO-COLLAPSE PAGE GUARD
+   PHASE 22 (V5): CLEAN URL GUARD + PERMANENT OUTLET DELETE + STANDALONE ICON
    ========================================================================== */
 (function () {
     let deferredInstallPrompt22 = null;
-    const LOGO_CANDIDATES = [
-        'accest/dineplus-logo.png.webp',
-        'accest/dineplus-logo.png',
-        'dineplus-logo.png'
-    ];
-    let rawLogoUrl22 = new URL(LOGO_CANDIDATES[0], window.location.href).href;
-    let fullBleedPngIcon22 = rawLogoUrl22;
+    const REAL_PNG_ICON = 'accest/dineplus-app-icon.png';
 
-    // Generate a 512x512 full-bleed vibrant Orange squircle PNG icon so Android/iOS never shrinks it
-    function buildFullBleedAppIcon(imgEl) {
-        try {
-            const canvas = document.createElement('canvas');
-            const size = 512;
-            canvas.width = size;
-            canvas.height = size;
-            const ctx = canvas.getContext('2d');
+    // 1. Keep Main URL & ?admin=klyntra Clean (Never auto-inject old ?cafe=bunny2571)
+    (function sanitizeStartupUrl22() {
+        const url = new URL(window.location.href);
+        const urlCafe = (url.searchParams.get('cafe') || '').toLowerCase().trim();
+        const deletedList = getDeletedCafes22();
 
-            // Full-bleed DinePlus Orange background (fills entire Android icon shape edge-to-edge)
-            const grad = ctx.createLinearGradient(0, 0, size, size);
-            grad.addColorStop(0, '#f97316');
-            grad.addColorStop(1, '#ea580c');
-            ctx.fillStyle = grad;
-            ctx.fillRect(0, 0, size, size);
-
-            // Center crisp white rounded badge + logo inside Android safe-zone
-            const pad = 96;
-            const boxSize = size - pad * 2;
-            const radius = 64;
-            ctx.fillStyle = '#ffffff';
-            ctx.beginPath();
-            ctx.roundRect(pad, pad, boxSize, boxSize, radius);
-            ctx.fill();
-
-            if (imgEl && imgEl.complete && imgEl.naturalWidth > 0) {
-                ctx.save();
-                ctx.beginPath();
-                ctx.roundRect(pad + 12, pad + 12, boxSize - 24, boxSize - 24, radius - 10);
-                ctx.clip();
-                ctx.drawImage(imgEl, pad + 12, pad + 12, boxSize - 24, boxSize - 24);
-                ctx.restore();
-            } else {
-                ctx.fillStyle = '#0f172a';
-                ctx.font = '900 130px system-ui, sans-serif';
-                ctx.textAlign = 'center';
-                ctx.textBaseline = 'middle';
-                ctx.fillText('DP', size / 2, size / 2 + 8);
-            }
-
-            fullBleedPngIcon22 = canvas.toDataURL('image/png');
-            lastAppliedAppKey = ''; // Force manifest refresh with crisp 512x512 PNG
-        } catch (e) {}
-    }
-
-    (function detectAndBuildIcon(idx) {
-        if (idx >= LOGO_CANDIDATES.length) {
-            buildFullBleedAppIcon(null);
+        // If URL has a deleted cafe ID, strip it immediately
+        if (urlCafe && deletedList.includes(urlCafe)) {
+            url.searchParams.delete('cafe');
+            window.history.replaceState({}, '', url.toString());
+            localStorage.removeItem('dinepulse_last_cafe_id');
+            sessionStorage.removeItem('dinepulse_active_cafe_id');
             return;
         }
-        const testUrl = new URL(LOGO_CANDIDATES[idx], window.location.href).href;
-        const img = new Image();
-        img.crossOrigin = 'anonymous';
-        img.onload = () => {
-            rawLogoUrl22 = testUrl;
-            buildFullBleedAppIcon(img);
-        };
-        img.onerror = () => detectAndBuildIcon(idx + 1);
-        img.src = testUrl;
-    })(0);
+
+        // If opened via clean root URL or ?admin=klyntra without ?cafe=, clear stale client session
+        if (!urlCafe) {
+            localStorage.removeItem('dinepulse_last_cafe_id');
+            sessionStorage.removeItem('dinepulse_active_cafe_id');
+        }
+    })();
+
+    function getDeletedCafes22() {
+        try {
+            return JSON.parse(localStorage.getItem('dinepulse_deleted_ids') || '[]') || [];
+        } catch (e) {
+            return [];
+        }
+    }
+
+    function markCafeDeleted22(cid) {
+        const id = (cid || '').toLowerCase().trim();
+        if (!id || id === 'dinepluspos' || id === 'demo') return;
+        const list = getDeletedCafes22();
+        if (!list.includes(id)) {
+            list.push(id);
+            localStorage.setItem('dinepulse_deleted_ids', JSON.stringify(list));
+        }
+        // Clear all local traces of this outlet
+        localStorage.removeItem(`dinepulse_cp_settings_${id}`);
+        localStorage.removeItem(`dinepulse_sub_${id}`);
+        localStorage.removeItem(`dinepulse_pwd_${id}`);
+        localStorage.removeItem(`dinepulse_raw_${id}`);
+        if (localStorage.getItem('dinepulse_last_cafe_id') === id) {
+            localStorage.removeItem('dinepulse_last_cafe_id');
+        }
+        if (sessionStorage.getItem('dinepulse_active_cafe_id') === id) {
+            sessionStorage.removeItem('dinepulse_active_cafe_id');
+        }
+    }
+
+    // Register Service Worker for standalone Home Screen icon
+    if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+            navigator.serviceWorker.register('./sw.js').catch(() => {});
+        });
+    }
 
     window.addEventListener('beforeinstallprompt', (e) => {
         e.preventDefault();
@@ -4878,15 +4869,11 @@ window.renderOwnerDashboard();
 
     function getCafeId22() {
         const params = new URLSearchParams(window.location.search);
-        return params.get('cafe') ||
-               sessionStorage.getItem('dinepulse_active_cafe_id') ||
-               localStorage.getItem('dinepulse_last_cafe_id') ||
-               'dinepluspos';
-    }
-
-    function isMainDemo22(cafeId) {
-        const id = (cafeId || '').toLowerCase().trim();
-        return !id || id === 'dinepluspos' || id === 'demo' || id === 'dinepulse_default';
+        const urlCafe = (params.get('cafe') || '').trim();
+        if (urlCafe && !getDeletedCafes22().includes(urlCafe.toLowerCase())) {
+            return urlCafe;
+        }
+        return 'dinepluspos';
     }
 
     function setHeadLink(rel, href, type) {
@@ -4901,67 +4888,98 @@ window.renderOwnerDashboard();
     }
 
     let lastAppliedAppKey = '';
-    function syncDinePlusAppIconAndUrl() {
+    function syncDinePlusAppIconAndMeta() {
         const cafeId = getCafeId22();
-        const isDemo = isMainDemo22(cafeId);
-
-        if (!isDemo) {
-            const url = new URL(window.location.href);
-            if (url.searchParams.get('cafe') !== cafeId) {
-                url.searchParams.set('cafe', cafeId);
-                window.history.replaceState({}, '', url.toString());
-            }
-        }
-
-        const appName = 'DinePlus POS';
-        const appIcon = fullBleedPngIcon22;
-        const startUrl = window.location.href;
-
-        const key = `${cafeId}|${startUrl}|${appIcon.slice(0, 48)}`;
+        const iconAbsUrl = new URL(REAL_PNG_ICON, window.location.href).href;
+        const manifestAbsUrl = new URL('manifest.json', window.location.href).href;
+        const key = `${cafeId}|${manifestAbsUrl}`;
         if (key === lastAppliedAppKey) return;
         lastAppliedAppKey = key;
 
-        document.title = appName;
-        setHeadLink('icon', appIcon, 'image/png');
-        setHeadLink('apple-touch-icon', appIcon);
-
-        const manifestObj = {
-            name: appName,
-            short_name: appName,
-            start_url: startUrl,
-            display: 'standalone',
-            background_color: '#f97316',
-            theme_color: '#0f172a',
-            icons: [
-                { src: appIcon, sizes: '192x192', type: 'image/png', purpose: 'any maskable' },
-                { src: appIcon, sizes: '512x512', type: 'image/png', purpose: 'any maskable' }
-            ]
-        };
-        const manifestHref = 'data:application/manifest+json;charset=utf-8,' + encodeURIComponent(JSON.stringify(manifestObj));
-        setHeadLink('manifest', manifestHref);
+        document.title = 'DinePlus POS';
+        setHeadLink('icon', iconAbsUrl, 'image/png');
+        setHeadLink('apple-touch-icon', iconAbsUrl);
+        setHeadLink('manifest', manifestAbsUrl);
     }
 
-    // POINT 4 FIX: Prevent middle body from ever collapsing so footer never jumps up
+    // Permanent 1-Click Delete Interceptor for Klyntra Master Control
+    document.addEventListener('click', async function (e) {
+        const delBtn = e.target.closest('button[data-del-cafe]');
+        if (!delBtn) return;
+
+        e.preventDefault();
+        e.stopImmediatePropagation();
+
+        const targetId = (delBtn.getAttribute('data-del-cafe') || '').toLowerCase().trim();
+        const targetName = delBtn.getAttribute('data-del-name') || targetId;
+        if (!targetId || targetId === 'dinepluspos' || targetId === 'demo') return;
+
+        if (!confirm(`Delete "${targetName}" (${targetId}) permanently?\n\nAa ID ane teno badho data kayam mate delete thai jase.`)) {
+            return;
+        }
+
+        delBtn.disabled = true;
+        delBtn.textContent = '⏳';
+
+        markCafeDeleted22(targetId);
+
+        if (typeof firebase !== 'undefined' && firebase.apps.length) {
+            try {
+                await firebase.database().ref(`klyntra_deleted_tenants/${targetId}`).set(true);
+                await firebase.database().ref(`tenants/${targetId}`).remove();
+                await firebase.database().ref(`cafes/${targetId}`).remove();
+            } catch (err) {}
+        }
+
+        const row = delBtn.closest('.dp-tenant-row');
+        if (row) row.remove();
+
+        // If deleted ID was open in URL, clean URL immediately so it never recreates
+        const url = new URL(window.location.href);
+        if ((url.searchParams.get('cafe') || '').toLowerCase() === targetId) {
+            url.searchParams.delete('cafe');
+            window.location.href = url.toString();
+        }
+    }, true);
+
+    // Auto-purge any previously deleted IDs if stale background code tries to recreate them
+    let purgedOnce22 = false;
+    function purgeDeletedTenantsInBackground22() {
+        if (purgedOnce22 || typeof firebase === 'undefined' || !firebase.apps.length) return;
+        purgedOnce22 = true;
+
+        const localDeleted = getDeletedCafes22();
+        firebase.database().ref('klyntra_deleted_tenants').once('value').then(snap => {
+            const cloudDeleted = snap.exists() ? Object.keys(snap.val() || {}) : [];
+            const allDeleted = Array.from(new Set([...localDeleted, ...cloudDeleted]));
+            localStorage.setItem('dinepulse_deleted_ids', JSON.stringify(allDeleted));
+
+            allDeleted.forEach(cid => {
+                if (cid && cid !== 'dinepluspos' && cid !== 'demo') {
+                    firebase.database().ref(`tenants/${cid}`).remove().catch(() => {});
+                    firebase.database().ref(`cafes/${cid}`).remove().catch(() => {});
+                }
+            });
+        }).catch(() => {});
+    }
+
+    // Prevent middle body collapse so footer stays at bottom
     function preventLayoutCollapse22() {
         const footer = document.querySelector('footer, .dp-footer');
         if (!footer) return;
 
-        // Ensure main wrapper always maintains minimum height
         const mainWrap = document.querySelector('main') || footer.previousElementSibling;
         if (mainWrap && mainWrap.tagName !== 'HEADER' && mainWrap.tagName !== 'NAV') {
             mainWrap.style.minHeight = '72vh';
         }
 
         const footerTop = footer.getBoundingClientRect().top;
-        // If footer jumped right below top navbar (collapsed state), restore active tab view automatically
         if (footerTop > 0 && footerTop < 250) {
             const tabBtns = Array.from(document.querySelectorAll('button, a')).filter(el => {
                 const t = (el.textContent || '').trim();
                 return t === 'Customer Menu' || t === 'Menu' || t === 'Owner Dashboard' || t === 'Inventory';
             });
-            if (tabBtns.length > 0) {
-                tabBtns[0].click();
-            }
+            if (tabBtns.length > 0) tabBtns[0].click();
         }
     }
 
@@ -4978,30 +4996,25 @@ window.renderOwnerDashboard();
                 <div style="font-size:11px; font-weight:800; color:#0284c7; text-transform:uppercase; letter-spacing:0.5px; margin-bottom:10px;">
                     Home Screen App Icon
                 </div>
-
                 <div style="display:inline-flex; flex-direction:column; align-items:center; background:#f8fafc; border:1px solid #e2e8f0; padding:14px 24px; border-radius:16px; margin-bottom:10px;">
-                    <img src="${fullBleedPngIcon22}" alt="DinePlus POS"
-                        style="width:64px; height:64px; border-radius:16px; object-fit:cover; box-shadow:0 6px 16px rgba(249,115,22,0.35); margin-bottom:8px;">
+                    <img src="${REAL_PNG_ICON}" alt="DinePlus POS"
+                        style="width:64px; height:64px; border-radius:16px; object-fit:cover; box-shadow:0 6px 16px rgba(0,0,0,0.18); margin-bottom:8px;">
                     <span style="font-size:13px; font-weight:800; color:#0f172a;">DinePlus POS</span>
                 </div>
-
                 <div style="font-size:11.5px; color:#64748b; font-weight:700; margin-bottom:12px;">
                     Linked Outlet ID: <span style="color:#0f172a;">${cafeId}</span>
                 </div>
-
                 <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:12px; text-align:left; font-size:12.5px; color:#334155; line-height:1.6; margin-bottom:14px;">
                     <div style="margin-bottom:6px;"><strong>📱 Android (Chrome):</strong><br>
-                    Pehla juno icon remove karo → upar <strong>⋮ (3 dots)</strong> dabavo → <strong>Add to Home screen</strong> → <strong>Install / Add</strong> karo.</div>
+                    Upar <strong>⋮ (3 dots)</strong> dabavo → <strong>Add to Home screen</strong> → <strong>Install</strong> dabavo.</div>
                     <div><strong>🍏 iPhone (Safari):</strong><br>
                     Niche <strong>Share (⬆️)</strong> dabavo → <strong>Add to Home Screen</strong> → <strong>Add</strong> karo.</div>
                 </div>
-
                 ${deferredInstallPrompt22 ? `
                     <button type="button" id="dp-direct-pwa-install" style="width:100%; background:#16a34a; color:#fff; border:none; padding:11px; border-radius:10px; font-size:13.5px; font-weight:800; cursor:pointer; margin-bottom:8px;">
                         ⚡ Install DinePlus POS App
                     </button>
                 ` : ''}
-
                 <button type="button" id="dp-close-app-guide" style="width:100%; background:#0f172a; color:#fff; border:none; padding:11px; border-radius:10px; font-size:13px; font-weight:800; cursor:pointer;">
                     Done
                 </button>
@@ -5038,7 +5051,8 @@ window.renderOwnerDashboard();
     }
 
     setInterval(() => {
-        syncDinePlusAppIconAndUrl();
+        syncDinePlusAppIconAndMeta();
+        purgeDeletedTenantsInBackground22();
         injectInstallAppButton();
         preventLayoutCollapse22();
     }, 600);
@@ -5435,6 +5449,213 @@ window.renderOwnerDashboard();
         enhanceKlyntraMasterModal24();
         injectForgotPassword24();
     }, 600);
+})();
+
+/* ==========================================================================
+   PHASE 24: STALL / COUNTER PLAN ENFORCEMENT (NO TABLES MODE + PLAN SWITCHER)
+   ========================================================================== */
+(function () {
+    let activePlanCache25 = {};
+    let watchedPlanCafe25 = '';
+    let savedOriginalTableOptions25 = null;
+
+    function getCafeId25() {
+        const params = new URLSearchParams(window.location.search);
+        return params.get('cafe') ||
+               sessionStorage.getItem('dinepulse_active_cafe_id') ||
+               localStorage.getItem('dinepulse_last_cafe_id') ||
+               'dinepluspos';
+    }
+
+    function detectLocalPlan25(cid) {
+        if (activePlanCache25[cid]) return activePlanCache25[cid];
+        try {
+            const sub = JSON.parse(localStorage.getItem(`dinepulse_sub_${cid}`) || '{}');
+            if (sub.plan) return sub.plan;
+            const set = JSON.parse(localStorage.getItem(`dinepulse_cp_settings_${cid}`) || '{}');
+            if (set.plan) return set.plan;
+        } catch (e) {}
+        return 'cafe';
+    }
+
+    function saveOutletPlan25(cid, planType) {
+        if (!cid) return;
+        const normalized = planType === 'stall' ? 'stall' : 'cafe';
+        activePlanCache25[cid] = normalized;
+
+        try {
+            const sub = JSON.parse(localStorage.getItem(`dinepulse_sub_${cid}`) || '{}');
+            sub.plan = normalized;
+            if (normalized === 'stall') sub.tableCount = 0;
+            localStorage.setItem(`dinepulse_sub_${cid}`, JSON.stringify(sub));
+
+            const set = JSON.parse(localStorage.getItem(`dinepulse_cp_settings_${cid}`) || '{}');
+            set.plan = normalized;
+            if (normalized === 'stall') set.tableCount = 0;
+            localStorage.setItem(`dinepulse_cp_settings_${cid}`, JSON.stringify(set));
+        } catch (e) {}
+
+        if (typeof firebase !== 'undefined' && firebase.apps.length) {
+            const patch = normalized === 'stall' ? { plan: 'stall', tableCount: 0 } : { plan: 'cafe' };
+            firebase.database().ref(`tenants/${cid}/subscription`).update(patch).catch(() => {});
+            firebase.database().ref(`tenants/${cid}/settings`).update(patch).catch(() => {});
+            firebase.database().ref(`cafes/${cid}`).update({ plan: normalized }).catch(() => {});
+        }
+
+        applyStallCounterMode25();
+    }
+
+    function watchFirebasePlan25(cid) {
+        if (!cid || cid === watchedPlanCafe25) return;
+        if (typeof firebase === 'undefined' || !firebase.apps.length) return;
+        watchedPlanCafe25 = cid;
+
+        firebase.database().ref(`tenants/${cid}/subscription/plan`).on('value', snap => {
+            if (snap.exists()) {
+                activePlanCache25[cid] = snap.val() === 'stall' ? 'stall' : 'cafe';
+                applyStallCounterMode25();
+            }
+        });
+
+        firebase.database().ref(`tenants/${cid}/settings/plan`).on('value', snap => {
+            if (snap.exists()) {
+                activePlanCache25[cid] = snap.val() === 'stall' ? 'stall' : 'cafe';
+                applyStallCounterMode25();
+            }
+        });
+    }
+
+    // Hide Table dropdown & switch UI to Counter/Takeaway when plan === 'stall'
+    function applyStallCounterMode25() {
+        const cid = getCafeId25();
+        const plan = detectLocalPlan25(cid);
+        const isStall = plan === 'stall';
+
+        // 1. Find the Table dropdown (#table-options or select containing "Table 1")
+        const tableSelect = document.getElementById('table-options') ||
+            Array.from(document.querySelectorAll('select')).find(s =>
+                Array.from(s.options || []).some(o => (o.textContent || '').includes('Table 1'))
+            );
+
+        if (tableSelect) {
+            if (isStall) {
+                if (!savedOriginalTableOptions25 && !tableSelect.querySelector('option[value="Counter"]')) {
+                    savedOriginalTableOptions25 = tableSelect.innerHTML;
+                }
+                // Set value to "Counter" so order tickets & WhatsApp bills show "Counter" instead of "Table 1"
+                tableSelect.innerHTML = '<option value="Counter" selected>Counter Order</option>';
+                tableSelect.value = 'Counter';
+                tableSelect.style.display = 'none';
+
+                // Show clean Counter Mode pill in place of Table selector
+                if (!document.getElementById('dp-stall-mode-badge')) {
+                    const badge = document.createElement('div');
+                    badge.id = 'dp-stall-mode-badge';
+                    badge.style.cssText = 'display:inline-flex; align-items:center; gap:7px; background:rgba(255,255,255,0.96); color:#0f172a; padding:8px 14px; border-radius:11px; font-size:13.5px; font-weight:800; margin:4px 0; box-shadow:0 4px 12px rgba(0,0,0,0.12);';
+                    badge.innerHTML = '<span>🏪</span> <span>Counter / Self-Pickup Order</span>';
+                    tableSelect.insertAdjacentElement('afterend', badge);
+                }
+            } else {
+                const badge = document.getElementById('dp-stall-mode-badge');
+                if (badge) badge.remove();
+                if (savedOriginalTableOptions25 && tableSelect.querySelector('option[value="Counter"]')) {
+                    tableSelect.innerHTML = savedOriginalTableOptions25;
+                }
+                tableSelect.style.display = '';
+            }
+        }
+
+        // 2. Update "Show Table QR" -> "Show Counter QR"
+        Array.from(document.querySelectorAll('button')).forEach(btn => {
+            const txt = btn.textContent || '';
+            if (isStall && txt.includes('Show Table QR')) {
+                btn.innerHTML = btn.innerHTML.replace('Show Table QR', 'Show Counter QR');
+            } else if (!isStall && txt.includes('Show Counter QR')) {
+                btn.innerHTML = btn.innerHTML.replace('Show Counter QR', 'Show Table QR');
+            }
+        });
+
+        // 3. Hide "Number of Tables" setting inside Owner Control Panel when in Stall mode
+        const menu = document.getElementById('owner-dropdown-menu');
+        if (menu) {
+            Array.from(menu.querySelectorAll('label, div')).forEach(el => {
+                if ((el.textContent || '').trim().toLowerCase().startsWith('number of tables')) {
+                    const row = el.closest('div');
+                    if (row && row !== menu) row.style.display = isStall ? 'none' : '';
+                }
+            });
+        }
+    }
+
+    // Hook into Klyntra Master Control modal (Create Plan capture + Section 1 Live Switcher)
+    function hookKlyntraMasterPlan25() {
+        const createBtn = Array.from(document.querySelectorAll('button')).find(b =>
+            (b.textContent || '').includes('Create & Open Client POS')
+        );
+        if (!createBtn) return;
+
+        const section2Box = createBtn.parentElement;
+
+        // A. Capture selected plan when creating a new client
+        if (!createBtn.dataset.planHooked25) {
+            createBtn.dataset.planHooked25 = '1';
+            createBtn.addEventListener('click', () => {
+                const inputs = Array.from(section2Box.querySelectorAll('input'));
+                const idInput = inputs.find(i => (i.placeholder || '').toLowerCase().includes('sweetopiacafe'));
+                const planSelect = section2Box.querySelector('select');
+
+                const newId = (idInput?.value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+                const selectedTxt = (planSelect?.options[planSelect.selectedIndex]?.text || planSelect?.value || '').toLowerCase();
+                const chosenPlan = (selectedTxt.includes('stall') || selectedTxt.includes('no table')) ? 'stall' : 'cafe';
+
+                if (newId) {
+                    saveOutletPlan25(newId, chosenPlan);
+                }
+            }, true);
+        }
+
+        // B. Add 1-Click Plan Switcher inside Section 1 so existing outlets can switch Cafe <-> Stall anytime
+        if (!document.getElementById('dp-mc-plan-switcher')) {
+            const copyBtn = Array.from(document.querySelectorAll('button')).find(b =>
+                (b.textContent || '').includes('Copy Clean Link for')
+            );
+            if (copyBtn && copyBtn.parentElement) {
+                const cid = getCafeId25();
+                const curPlan = detectLocalPlan25(cid);
+
+                const wrap = document.createElement('div');
+                wrap.id = 'dp-mc-plan-switcher';
+                wrap.style.cssText = 'margin-top:8px; display:grid; grid-template-columns:1fr 1fr; gap:6px;';
+                wrap.innerHTML = `
+                    <button type="button" id="dp-set-plan-cafe"
+                        style="padding:7px 8px; border-radius:8px; font-size:11.5px; font-weight:800; cursor:pointer; border:1.5px solid ${curPlan === 'cafe' ? '#0f172a' : '#cbd5e1'}; background:${curPlan === 'cafe' ? '#0f172a' : '#fff'}; color:${curPlan === 'cafe' ? '#fff' : '#334155'};">
+                        🍽️ Cafe (Tables)
+                    </button>
+                    <button type="button" id="dp-set-plan-stall"
+                        style="padding:7px 8px; border-radius:8px; font-size:11.5px; font-weight:800; cursor:pointer; border:1.5px solid ${curPlan === 'stall' ? '#ea580c' : '#cbd5e1'}; background:${curPlan === 'stall' ? '#ea580c' : '#fff'}; color:${curPlan === 'stall' ? '#fff' : '#334155'};">
+                        🏪 Stall (No Tables)
+                    </button>
+                `;
+                copyBtn.insertAdjacentElement('afterend', wrap);
+
+                wrap.querySelector('#dp-set-plan-cafe').onclick = () => {
+                    saveOutletPlan25(getCafeId25(), 'cafe');
+                    wrap.remove();
+                };
+                wrap.querySelector('#dp-set-plan-stall').onclick = () => {
+                    saveOutletPlan25(getCafeId25(), 'stall');
+                    wrap.remove();
+                };
+            }
+        }
+    }
+
+    setInterval(() => {
+        const cid = getCafeId25();
+        watchFirebasePlan25(cid);
+        applyStallCounterMode25();
+        hookKlyntraMasterPlan25();
+    }, 500);
 })();
 
 // પેજ લોડ થાય ત્યારે બધી આઈટમ્સ બતાવો
