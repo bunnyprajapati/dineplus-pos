@@ -2593,3 +2593,81 @@
         font-size: 14px !important;
     }
 }
+
+/* ==========================================================================
+   EXPENSES TAB + MOBILE NAVBAR & CONTROL PANEL FIX
+   ========================================================================== */
+/* Make 4 navbar tabs (Menu, Dashboard, Inventory, Expenses) fit smoothly on mobile */
+nav, header {
+    max-width: 100vw;
+}
+
+@media (max-width: 768px) {
+    /* Horizontal smooth scroll if navbar tabs exceed screen width */
+    .dp-nav-tabs-scroll {
+        display: flex !important;
+        flex-wrap: nowrap !important;
+        overflow-x: auto !important;
+        -webkit-overflow-scrolling: touch !important;
+        gap: 6px !important;
+        scrollbar-width: none !important;
+    }
+    .dp-nav-tabs-scroll::-webkit-scrollbar {
+        display: none !important;
+    }
+    .dp-nav-tabs-scroll > button,
+    .dp-nav-tabs-scroll > a {
+        flex-shrink: 0 !important;
+        white-space: nowrap !important;
+        padding: 8px 11px !important;
+        font-size: 12.5px !important;
+    }
+
+    /* Keep Owner Control Panel stable & scrollable on mobile screens */
+    #owner-dropdown-menu {
+        position: fixed !important;
+        top: 64px !important;
+        right: 10px !important;
+        left: 10px !important;
+        width: auto !important;
+        max-width: 420px !important;
+        margin: 0 auto !important;
+        max-height: 82vh !important;
+        overflow-y: auto !important;
+        -webkit-overflow-scrolling: touch !important;
+        z-index: 99999 !important;
+        box-shadow: 0 24px 60px rgba(15, 23, 42, 0.55) !important;
+    }
+}
+
+/* Expenses Section Responsive Styling */
+#dp-expenses-section,
+#dp-expenses-section * {
+    box-sizing: border-box !important;
+}
+
+#dp-expenses-section {
+    max-width: 1120px;
+    margin: 18px auto;
+    padding: 0 14px 28px;
+    font-family: system-ui, -apple-system, sans-serif;
+}
+
+@media (max-width: 600px) {
+    #dp-expenses-section {
+        padding: 0 10px 24px !important;
+        margin: 12px auto !important;
+    }
+    #dp-exp-stats-grid {
+        grid-template-columns: 1fr 1fr !important;
+        gap: 8px !important;
+    }
+    #dp-exp-form-grid {
+        grid-template-columns: 1fr 1fr !important;
+        gap: 8px !important;
+    }
+    #dp-exp-title,
+    #dp-exp-submit {
+        grid-column: span 2 !important;
+    }
+}

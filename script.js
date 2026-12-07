@@ -5762,5 +5762,752 @@ window.renderOwnerDashboard();
     }, true);
 })();
 
+/* ==========================================================================
+   PHASE 26 & 27 (FIXED): EXPENSES TAB + CONTROL PANEL + DAY-END PROFIT PDF
+   ========================================================================== */
+(function () {
+    function getCafeId26() {
+        const params = new URLSearchParams(window.location.search);
+        const urlCafe = (params.get('cafe') || '').trim();
+        if (urlCafe) return urlCafe;
+        return sessionStorage.getItem('dinepulse_active_cafe_id') ||
+               localStorage.getItem('dinepulse_last_cafe_id') ||
+               'dinepluspos';
+    }
+
+    function getTodayISO26() {
+        const d = new Date();
+        const yyyy = d.getFullYear();
+        const mm = String(d.getMonth() + 1).padStart(2, '0');
+        const dd = String(d.getDate()).padStart(2, '0');
+        return `${yyyy}-${mm}-${dd}`;
+    }
+
+    function toLocalISO26(val) {
+        if (!val) return '';
+        const str = String(val).trim();
+        if (/^\d{4}-\d{2}-\d{2}/.test(str)) return str.slice(0, 10);
+        // Handle DD-MM-YYYY format if stored by date picker
+        const dmy = str.match(/^(\d{2})-(\d{2})-(\d{4})/);
+        if (dmy) return `${dmy[3]}-${dmy[2]}-${dmy[1]}`;
+        const d = new Date(Number(val) || val);
+        if (isNaN(d.getTime())) return '';
+        const yyyy = d.getFullYear();
+        const mm = String(d.getMonth() + 1).padStart(2, '0');
+        const dd = String(d.getDate()).padStart(2, '0');
+        return `${yyyy}-${mm}-${dd}`;
+    }
+
+    /* ----------------------------------------------------------------------
+       1. CONTROL PANEL OPEN/CLOSE FIX (WORKS ON ALL TABS & MOBILE)
+       ---------------------------------------------------------------------- */
+    function isDropdownVisible26(menu) {
+        if (!menu) return false;
+        const st = window.getComputedStyle(menu);
+        return st.display !== 'none' && st.visibility !== 'hidden' && st.opacity !== '0';
+    }
+
+    function setupControlPanel26() {
+        const menu = document.getElementById('owner-dropdown-menu');
+        if (!menu) return;
+
+        // Ensure menu is never trapped inside a hidden container
+        let p = menu.parentElement;
+        while (p && p !== document.body) {
+            if (p.style.display === 'none') p.style.display = '';
+            p = p.parentElement;
+        }
+
+        // Top-right ✕ close button inside Control Panel
+        if (!menu.querySelector('#dp-cp-mobile-close')) {
+            const closeBar = document.createElement('div');
+            closeBar.style.cssText = 'display:flex; align-items:center; justify-content:space-between; padding-bottom:8px; margin-bottom:8px; border-bottom:1px solid #e2e8f0;';
+            closeBar.innerHTML = `
+                <span style="font-size:11.5px; font-weight:800; color:#64748b; text-transform:uppercase; letter-spacing:0.4px;">⚙️ Outlet Control Panel</span>
+                <button type="button" id="dp-cp-mobile-close"
+                    style="background:#f1f5f9; color:#0f172a; border:none; width:28px; height:28px; border-radius:8px; font-size:14px; font-weight:900; cursor:pointer; display:flex; align-items:center; justify-content:center;">
+                    ✕
+                </button>
+            `;
+            menu.insertAdjacentElement('afterbegin', closeBar);
+
+            closeBar.querySelector('#dp-cp-mobile-close').onclick = (e) => {
+                e.stopPropagation();
+                menu.style.display = 'none';
+                menu.classList.remove('show', 'open', 'active');
+            };
+        }
+
+        // Keep clicks inside dropdown from closing it prematurely
+        if (!menu.dataset.stopProp26) {
+            menu.dataset.stopProp26 = '1';
+            menu.addEventListener('click', (e) => {
+                if (e.target.id !== 'dp-cp-mobile-close') {
+                    e.stopPropagation();
+                }
+            }, false);
+        }
+    }
+
+    // Fallback toggle if user taps Owner Pill on mobile/Expenses tab and native toggle didn't open
+    document.addEventListener('click', (e) => {
+        const pill = e.target.closest('header div, header button, nav div, nav button, .navbar div, .navbar button');
+        if (!pill) return;
+        const txt = (pill.textContent || '');
+        if ((txt.includes('POS Active') || txt.includes('POS Closed') || txt.includes('Menu View')) && pill.offsetWidth <= 280) {
+            const menu = document.getElementById('owner-dropdown-menu');
+            if (!menu) return;
+            const wasOpen = isDropdownVisible26(menu);
+            setTimeout(() => {
+                const nowOpen = isDropdownVisible26(menu);
+                // If native handler failed to toggle state, toggle cleanly here
+                if (wasOpen === nowOpen) {
+                    if (wasOpen) {
+                        menu.style.display = 'none';
+                    } else {
+                        menu.style.display = 'block';
+                        menu.style.visibility = 'visible';
+                        menu.style.opacity = '1';
+                        menu.style.zIndex = '99999';
+                    }
+                }
+            }, 60);
+        }
+    }, true);
+
+    /* ----------------------------------------------------------------------
+       2. NAVBAR "EXPENSES" SECTION & CLEAN TAB SWITCHING
+       ---------------------------------------------------------------------- */
+    let expensesCache26 = {};
+    let watchedExpCafe26 = '';
+    let activeExpFilter26 = 'today';
+    let isExpensesTabOpen26 = false;
+    const hiddenByExpenses26 = new Set();
+
+    function getExpensesListSync26(cid) {
+        if (expensesCache26[cid] && expensesCache26[cid].length) {
+            return expensesCache26[cid];
+        }
+        try {
+            const local = JSON.parse(localStorage.getItem(`dinepulse_expenses_${cid}`) || '[]') || [];
+            expensesCache26[cid] = local;
+            return local;
+        } catch (e) {
+            return [];
+        }
+    }
+
+    function loadExpenses26(cid) {
+        getExpensesListSync26(cid);
+        if (cid !== watchedExpCafe26 && typeof firebase !== 'undefined' && firebase.apps.length) {
+            watchedExpCafe26 = cid;
+            firebase.database().ref(`tenants/${cid}/expenses`).on('value', snap => {
+                if (snap.exists()) {
+                    const val = snap.val();
+                    const list = Array.isArray(val) ? val : Object.values(val || {});
+                    expensesCache26[cid] = list.filter(Boolean);
+                    localStorage.setItem(`dinepulse_expenses_${cid}`, JSON.stringify(expensesCache26[cid]));
+                    renderExpensesUI26();
+                }
+            });
+        }
+    }
+
+    function saveExpenses26(cid, list) {
+        expensesCache26[cid] = list;
+        localStorage.setItem(`dinepulse_expenses_${cid}`, JSON.stringify(list));
+        if (typeof firebase !== 'undefined' && firebase.apps.length) {
+            firebase.database().ref(`tenants/${cid}/expenses`).set(list).catch(() => {});
+        }
+        renderExpensesUI26();
+    }
+
+    function renderExpensesUI26() {
+        const listEl = document.getElementById('dp-exp-list');
+        if (!listEl) return;
+
+        const cid = getCafeId26();
+        const allItems = [...getExpensesListSync26(cid)].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+
+        const todayStr = getTodayISO26();
+        const monthPrefix = todayStr.slice(0, 7);
+
+        let todayTotal = 0;
+        let monthTotal = 0;
+        allItems.forEach(item => {
+            const amt = Number(item.amount) || 0;
+            const dStr = toLocalISO26(item.date || item.createdAt) || todayStr;
+            if (dStr === todayStr) todayTotal += amt;
+            if (dStr.startsWith(monthPrefix)) monthTotal += amt;
+        });
+
+        const todayEl = document.getElementById('dp-exp-today-total');
+        const monthEl = document.getElementById('dp-exp-month-total');
+        if (todayEl) todayEl.textContent = `₹${todayTotal.toLocaleString('en-IN')}`;
+        if (monthEl) monthEl.textContent = `₹${monthTotal.toLocaleString('en-IN')}`;
+
+        document.querySelectorAll('button[data-exp-filter]').forEach(btn => {
+            const f = btn.getAttribute('data-exp-filter');
+            const active = f === activeExpFilter26;
+            btn.style.background = active ? '#0f172a' : '#f1f5f9';
+            btn.style.color = active ? '#ffffff' : '#334155';
+        });
+
+        const filtered = allItems.filter(item => {
+            const dStr = toLocalISO26(item.date || item.createdAt) || todayStr;
+            if (activeExpFilter26 === 'today') return dStr === todayStr;
+            if (activeExpFilter26 === 'month') return dStr.startsWith(monthPrefix);
+            return true;
+        });
+
+        if (!filtered.length) {
+            listEl.innerHTML = `<div style="text-align:center; padding:22px 12px; color:#64748b; font-size:13px;">No expenses recorded for this period. Add Milk, Gas, Packaging, or Staff expenses above.</div>`;
+            return;
+        }
+
+        listEl.innerHTML = filtered.map(item => {
+            const realIdx = getExpensesListSync26(cid).findIndex(x => x.id === item.id);
+            return `
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; padding:11px 4px; border-bottom:1px solid #f1f5f9;">
+                    <div style="min-width:0; flex:1;">
+                        <div style="font-weight:800; color:#0f172a; font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                            ${item.title}
+                        </div>
+                        <div style="font-size:11.5px; color:#64748b; margin-top:3px; display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+                            <span style="background:#fff7ed; color:#c2410c; padding:2px 7px; border-radius:6px; font-weight:700;">${item.category}</span>
+                            <span>• ${item.mode || 'Cash'}</span>
+                            <span>• ${toLocalISO26(item.date || item.createdAt) || todayStr}</span>
+                        </div>
+                    </div>
+                    <div style="display:flex; align-items:center; gap:10px; flex-shrink:0;">
+                        <span style="font-weight:900; color:#dc2626; font-size:14.5px;">-₹${Number(item.amount).toLocaleString('en-IN')}</span>
+                        <button type="button" data-del-exp="${realIdx}"
+                            style="width:28px; height:28px; border-radius:8px; border:none; background:#fee2e2; color:#dc2626; font-weight:800; cursor:pointer;">
+                            ✕
+                        </button>
+                    </div>
+                </div>
+            `;
+        }).join('');
+
+        listEl.querySelectorAll('button[data-del-exp]').forEach(btn => {
+            btn.onclick = () => {
+                const idx = Number(btn.getAttribute('data-del-exp'));
+                if (idx < 0) return;
+                const curList = [...getExpensesListSync26(cid)];
+                if (!curList[idx]) return;
+                if (!confirm(`Delete expense "${curList[idx].title}" (₹${curList[idx].amount})?`)) return;
+                curList.splice(idx, 1);
+                saveExpenses26(cid, curList);
+            };
+        });
+    }
+
+    function buildExpensesSection26() {
+        if (document.getElementById('dp-expenses-section')) return document.getElementById('dp-expenses-section');
+
+        const sec = document.createElement('section');
+        sec.id = 'dp-expenses-section';
+        sec.style.display = 'none';
+        sec.innerHTML = `
+            <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:20px; padding:20px 16px; box-shadow:0 6px 20px rgba(15,23,42,0.06);">
+                <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:14px;">
+                    <div>
+                        <h2 style="margin:0; font-size:20px; font-weight:900; color:#0f172a;">💸 Daily & Monthly Expenses</h2>
+                        <p style="margin:3px 0 0; font-size:12.5px; color:#64748b;">Log Milk, Gas, Packaging, Staff & Daily Shop Expenses in 1 tap</p>
+                    </div>
+                </div>
+
+                <div id="dp-exp-stats-grid" style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:16px;">
+                    <div style="background:#fff7ed; border:1px solid #fed7aa; border-radius:14px; padding:14px;">
+                        <div style="font-size:11px; font-weight:800; color:#c2410c; text-transform:uppercase;">Today's Expense</div>
+                        <div id="dp-exp-today-total" style="font-size:22px; font-weight:900; color:#0f172a; margin-top:4px;">₹0</div>
+                    </div>
+                    <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:14px; padding:14px;">
+                        <div style="font-size:11px; font-weight:800; color:#475569; text-transform:uppercase;">This Month's Expense</div>
+                        <div id="dp-exp-month-total" style="font-size:22px; font-weight:900; color:#0f172a; margin-top:4px;">₹0</div>
+                    </div>
+                </div>
+
+                <div id="dp-exp-form-grid" style="display:grid; grid-template-columns:2fr 1fr 1.2fr 1fr 1fr auto; gap:8px; background:#f8fafc; padding:12px; border-radius:14px; border:1px solid #e2e8f0; margin-bottom:16px;">
+                    <input id="dp-exp-title" type="text" placeholder="Expense Name (e.g. Amul Milk, Gas, Cups)"
+                        style="padding:10px 12px; border:1px solid #cbd5e1; border-radius:10px; font-size:13.5px; background:#fff;">
+                    <input id="dp-exp-amount" type="number" step="1" placeholder="Amount (₹)"
+                        style="padding:10px 12px; border:1px solid #cbd5e1; border-radius:10px; font-size:13.5px; background:#fff;">
+                    <select id="dp-exp-cat" style="padding:10px 10px; border:1px solid #cbd5e1; border-radius:10px; font-size:13px; background:#fff;">
+                        <option value="🥛 Raw Material">🥛 Raw Material</option>
+                        <option value="🔥 Gas & Light">🔥 Gas & Light</option>
+                        <option value="📦 Packaging">📦 Packaging</option>
+                        <option value="👨‍🍳 Staff / Salary">👨‍🍳 Staff / Salary</option>
+                        <option value="🏪 Rent & Shop">🏪 Rent & Shop</option>
+                        <option value="🧾 Other">🧾 Other</option>
+                    </select>
+                    <select id="dp-exp-mode" style="padding:10px 10px; border:1px solid #cbd5e1; border-radius:10px; font-size:13px; background:#fff;">
+                        <option value="Cash">💵 Cash</option>
+                        <option value="UPI">📲 UPI</option>
+                        <option value="Bank">🏦 Bank</option>
+                    </select>
+                    <input id="dp-exp-date" type="date" value="${getTodayISO26()}"
+                        style="padding:10px 10px; border:1px solid #cbd5e1; border-radius:10px; font-size:12.5px; background:#fff;">
+                    <button id="dp-exp-submit" type="button"
+                        style="background:#f97316; color:#fff; border:none; padding:10px 16px; border-radius:10px; font-size:13.5px; font-weight:800; cursor:pointer; white-space:nowrap;">
+                        + Add Expense
+                    </button>
+                </div>
+
+                <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+                    <span style="font-size:13px; font-weight:800; color:#0f172a;">Expense History</span>
+                    <div style="display:flex; gap:6px;">
+                        <button type="button" data-exp-filter="today" style="border:none; padding:6px 12px; border-radius:8px; font-size:12px; font-weight:800; cursor:pointer;">Today</button>
+                        <button type="button" data-exp-filter="month" style="border:none; padding:6px 12px; border-radius:8px; font-size:12px; font-weight:800; cursor:pointer;">This Month</button>
+                        <button type="button" data-exp-filter="all" style="border:none; padding:6px 12px; border-radius:8px; font-size:12px; font-weight:800; cursor:pointer;">All</button>
+                    </div>
+                </div>
+
+                <div id="dp-exp-list"></div>
+            </div>
+        `;
+
+        const footer = document.querySelector('footer, .dp-footer');
+        if (footer && footer.parentNode) {
+            footer.parentNode.insertBefore(sec, footer);
+        } else {
+            document.body.appendChild(sec);
+        }
+
+        sec.querySelector('#dp-exp-submit').onclick = () => {
+            const titleEl = sec.querySelector('#dp-exp-title');
+            const amtEl = sec.querySelector('#dp-exp-amount');
+            const catEl = sec.querySelector('#dp-exp-cat');
+            const modeEl = sec.querySelector('#dp-exp-mode');
+            const dateEl = sec.querySelector('#dp-exp-date');
+
+            const title = titleEl.value.trim();
+            const amount = parseFloat(amtEl.value);
+            if (!title || isNaN(amount) || amount <= 0) {
+                alert('Please enter Expense Name and Amount (₹).');
+                return;
+            }
+
+            const cid = getCafeId26();
+            const list = [...getExpensesListSync26(cid)];
+            list.push({
+                id: 'exp_' + Date.now(),
+                title,
+                amount,
+                category: catEl.value || '🧾 Other',
+                mode: modeEl.value || 'Cash',
+                date: dateEl.value || getTodayISO26(),
+                createdAt: Date.now()
+            });
+            saveExpenses26(cid, list);
+            titleEl.value = '';
+            amtEl.value = '';
+        };
+
+        sec.querySelectorAll('button[data-exp-filter]').forEach(btn => {
+            btn.onclick = () => {
+                activeExpFilter26 = btn.getAttribute('data-exp-filter');
+                renderExpensesUI26();
+            };
+        });
+
+        return sec;
+    }
+function openExpensesTab26() {
+        const expBtn = document.getElementById('dp-nav-expenses-btn');
+        const sec = buildExpensesSection26();
+        const cid = getCafeId26();
+        loadExpenses26(cid);
+
+        const header = document.querySelector('header, nav, .navbar');
+        const footer = document.querySelector('footer, .dp-footer');
+        const cpMenu = document.getElementById('owner-dropdown-menu');
+
+        if (!isExpensesTabOpen26) {
+            Array.from(document.body.children).forEach(el => {
+                if (el === header || el === footer || el === sec) return;
+                if (el === cpMenu || (cpMenu && el.contains(cpMenu))) return;
+                if (header && el.contains(header)) return;
+                if (el.id === 'dp-app-icon-modal' || el.id === 'dp-dayend-report-modal') return;
+                if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE') return;
+                const st = window.getComputedStyle(el);
+                if (st.position === 'fixed') return;
+                if (st.display !== 'none') {
+                    hiddenByExpenses26.add(el);
+                    el.style.display = 'none';
+                }
+            });
+        }
+
+        // Cleanly set other nav tabs to inactive light-text style without losing their original state
+        document.querySelectorAll('header button, header a, nav button, nav a').forEach(btn => {
+            if (btn.id === 'dp-nav-expenses-btn') return;
+            const t = (btn.textContent || '').trim();
+            if (t === 'Customer Menu' || t === 'Menu' || t === 'Owner Dashboard' || t === 'Inventory') {
+                if (!('prevBg26' in btn.dataset)) {
+                    btn.dataset.prevBg26 = btn.style.background || '';
+                    btn.dataset.prevColor26 = btn.style.color || '';
+                    btn.dataset.prevBorder26 = btn.style.borderColor || '';
+                }
+                btn.style.background = 'rgba(255,255,255,0.06)';
+                btn.style.color = '#e2e8f0';
+                btn.style.borderColor = 'rgba(255,255,255,0.14)';
+            }
+        });
+
+        isExpensesTabOpen26 = true;
+        sec.style.display = 'block';
+        renderExpensesUI26();
+
+        if (expBtn) {
+            expBtn.style.background = '#f97316';
+            expBtn.style.color = '#ffffff';
+            expBtn.style.borderColor = '#f97316';
+        }
+    }
+
+    function closeExpensesTab26() {
+        if (!isExpensesTabOpen26) return;
+        isExpensesTabOpen26 = false;
+
+        const sec = document.getElementById('dp-expenses-section');
+        if (sec) sec.style.display = 'none';
+
+        hiddenByExpenses26.forEach(el => {
+            el.style.display = '';
+        });
+        hiddenByExpenses26.clear();
+
+        // Restore original background, text color & border of all nav tabs
+        document.querySelectorAll('header button, header a, nav button, nav a').forEach(btn => {
+            if (btn.id === 'dp-nav-expenses-btn') return;
+            if ('prevBg26' in btn.dataset) {
+                btn.style.background = btn.dataset.prevBg26;
+                btn.style.color = btn.dataset.prevColor26;
+                btn.style.borderColor = btn.dataset.prevBorder26;
+                delete btn.dataset.prevBg26;
+                delete btn.dataset.prevColor26;
+                delete btn.dataset.prevBorder26;
+            }
+        });
+
+        const expBtn = document.getElementById('dp-nav-expenses-btn');
+        if (expBtn) {
+            expBtn.style.background = 'rgba(255,255,255,0.06)';
+            expBtn.style.color = '#e2e8f0';
+            expBtn.style.borderColor = 'rgba(255,255,255,0.14)';
+        }
+    }
+
+    // GLOBAL CAPTURE LISTENER: Clicking Customer Menu, Owner Dashboard, or Inventory ALWAYS exits Expenses cleanly
+    document.addEventListener('click', (e) => {
+        if (!isExpensesTabOpen26) return;
+        const clickedTab = e.target.closest('button, a');
+        if (!clickedTab || clickedTab.id === 'dp-nav-expenses-btn') return;
+        const txt = (clickedTab.textContent || '').trim();
+        if (txt === 'Customer Menu' || txt === 'Menu' || txt === 'Owner Dashboard' || txt === 'Inventory') {
+            closeExpensesTab26();
+        }
+    }, true);
+
+    function injectExpensesNavbarTab26() {
+        if (document.getElementById('dp-nav-expenses-btn')) return;
+
+        const invBtn = Array.from(document.querySelectorAll('button, a')).find(el =>
+            (el.textContent || '').trim() === 'Inventory' && el.offsetParent !== null
+        );
+        if (!invBtn || !invBtn.parentElement) return;
+
+        const navBar = invBtn.parentElement;
+        navBar.classList.add('dp-nav-tabs-scroll');
+
+        const expBtn = document.createElement('button');
+        expBtn.id = 'dp-nav-expenses-btn';
+        expBtn.type = 'button';
+        expBtn.className = invBtn.className;
+        expBtn.style.cssText = 'background:rgba(255,255,255,0.06); color:#e2e8f0; border:1px solid rgba(255,255,255,0.14); border-radius:10px; padding:9px 14px; font-size:13.5px; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:6px;';
+        expBtn.innerHTML = `<span>💸</span> <span>Expenses</span>`;
+        expBtn.onclick = openExpensesTab26;
+
+        invBtn.insertAdjacentElement('afterend', expBtn);
+    }
+
+    /* ----------------------------------------------------------------------
+       3. DAY-END PROFIT & LOSS PDF REPORT (INCLUDES ALL EXPENSES + KAMANI)
+       ---------------------------------------------------------------------- */
+    async function fetchTodayOrders27(cid, todayISO) {
+        let ordersMap = {};
+
+        if (typeof firebase !== 'undefined' && firebase.apps.length) {
+            try {
+                const snap = await firebase.database().ref(`tenants/${cid}/orders`).once('value');
+                if (snap.exists()) ordersMap = snap.val() || {};
+            } catch (e) {}
+        }
+
+        if (!Object.keys(ordersMap).length) {
+            try {
+                const localRaw = JSON.parse(
+                    localStorage.getItem(`dinepulse_orders_${cid}`) ||
+                    localStorage.getItem('dinepulse_orders') ||
+                    '{}'
+                );
+                if (Array.isArray(localRaw)) {
+                    localRaw.forEach((o, i) => { if (o) ordersMap[o.id || i] = o; });
+                } else {
+                    ordersMap = localRaw || {};
+                }
+            } catch (e) {}
+        }
+
+        return Object.values(ordersMap).filter(Boolean).filter(o => {
+            const st = String(o.status || '').toLowerCase();
+            if (st === 'cancelled' || st === 'rejected') return false;
+            const oDate = toLocalISO26(o.date || o.createdAt || o.timestamp || o.time);
+            return !oDate || oDate === todayISO;
+        });
+    }
+
+    async function fetchTodayExpenses27(cid, todayISO) {
+        let expList = [...getExpensesListSync26(cid)];
+
+        if (!expList.length && typeof firebase !== 'undefined' && firebase.apps.length) {
+            try {
+                const snap = await firebase.database().ref(`tenants/${cid}/expenses`).once('value');
+                if (snap.exists()) {
+                    const val = snap.val();
+                    expList = Array.isArray(val) ? val : Object.values(val || {});
+                }
+            } catch (e) {}
+        }
+
+        return expList.filter(Boolean).filter(item => {
+            const dStr = toLocalISO26(item.date || item.createdAt) || todayISO;
+            return dStr === todayISO;
+        });
+    }
+
+    function injectPrintStyles27() {
+        if (document.getElementById('dp-dayend-print-css')) return;
+        const st = document.createElement('style');
+        st.id = 'dp-dayend-print-css';
+        st.textContent = `
+            @media print {
+                body * { visibility: hidden !important; }
+                #dp-dayend-report-modal, #dp-dayend-report-modal * { visibility: visible !important; }
+                #dp-dayend-report-modal {
+                    position: absolute !important;
+                    inset: 0 !important;
+                    background: #ffffff !important;
+                    padding: 0 !important;
+                    overflow: visible !important;
+                }
+                #dp-dayend-report-card {
+                    box-shadow: none !important;
+                    border: none !important;
+                    max-width: 100% !important;
+                    width: 100% !important;
+                    padding: 0 !important;
+                }
+                .dp-no-print { display: none !important; }
+            }
+        `;
+        document.head.appendChild(st);
+    }
+
+    async function openProfitDayEndReport27() {
+        injectPrintStyles27();
+        const existing = document.getElementById('dp-dayend-report-modal');
+        if (existing) existing.remove();
+
+        const cid = getCafeId26();
+        const todayISO = getTodayISO26();
+        let settings = {};
+        try { settings = JSON.parse(localStorage.getItem(`dinepulse_cp_settings_${cid}`) || '{}') || {}; } catch (e) {}
+        const cafeName = settings.cafeName || (cid === 'dinepluspos' ? 'DinePlus POS' : cid);
+
+        const [orders, expenses] = await Promise.all([
+            fetchTodayOrders27(cid, todayISO),
+            fetchTodayExpenses27(cid, todayISO)
+        ]);
+
+        let totalSales = 0;
+        let cashSales = 0;
+        let upiSales = 0;
+        const itemMap = {};
+
+        orders.forEach(o => {
+            const amt = Number(o.total || o.grandTotal || o.amount) || 0;
+            totalSales += amt;
+
+            const payMode = String(o.paymentMode || o.payment || 'Cash').toLowerCase();
+            if (payMode.includes('upi') || payMode.includes('online')) {
+                upiSales += amt;
+            } else {
+                cashSales += amt;
+            }
+
+            const items = Array.isArray(o.items) ? o.items : Object.values(o.items || {});
+            items.forEach(it => {
+                if (!it || !it.name) return;
+                const qty = Number(it.qty || it.quantity) || 1;
+                const lineTotal = (Number(it.price) || 0) * qty;
+                if (!itemMap[it.name]) itemMap[it.name] = { qty: 0, total: 0 };
+                itemMap[it.name].qty += qty;
+                itemMap[it.name].total += lineTotal;
+            });
+        });
+
+        const totalExpenses = expenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+        const netProfit = totalSales - totalExpenses;
+        const isProfit = netProfit >= 0;
+
+        const itemRows = Object.entries(itemMap).map(([name, info]) => `
+            <tr>
+                <td style="padding:7px 8px; border-bottom:1px solid #e2e8f0; font-weight:600; color:#0f172a;">${name}</td>
+                <td style="padding:7px 8px; border-bottom:1px solid #e2e8f0; text-align:center; color:#334155;">${info.qty}</td>
+                <td style="padding:7px 8px; border-bottom:1px solid #e2e8f0; text-align:right; font-weight:700; color:#0f172a;">₹${info.total.toLocaleString('en-IN')}</td>
+            </tr>
+        `).join('');
+
+        const expenseRows = expenses.map(e => `
+            <tr>
+                <td style="padding:7px 8px; border-bottom:1px solid #e2e8f0; font-weight:600; color:#0f172a;">${e.title}</td>
+                <td style="padding:7px 8px; border-bottom:1px solid #e2e8f0; color:#475569; font-size:12px;">${e.category || 'Other'} (${e.mode || 'Cash'})</td>
+                <td style="padding:7px 8px; border-bottom:1px solid #e2e8f0; text-align:right; font-weight:700; color:#dc2626;">-₹${Number(e.amount).toLocaleString('en-IN')}</td>
+            </tr>
+        `).join('');
+
+        const waSummaryText = encodeURIComponent(
+            `📊 *${cafeName} — Day-End Report (${todayISO})*\n\n` +
+            `💰 *Total Kamani (Sales):* ₹${totalSales}\n` +
+            `💸 *Total Expenses:* -₹${totalExpenses}\n` +
+            `✅ *${isProfit ? 'Net Profit (Bachat)' : 'Net Loss'}:* ${isProfit ? '' : '-'}₹${Math.abs(netProfit)}\n` +
+            `🧾 *Total Orders:* ${orders.length}`
+        );
+
+        const modal = document.createElement('div');
+        modal.id = 'dp-dayend-report-modal';
+        modal.style.cssText = 'position:fixed; inset:0; background:rgba(15,23,42,0.86); z-index:2147483647; overflow-y:auto; padding:16px; font-family:system-ui,-apple-system,sans-serif;';
+
+        modal.innerHTML = `
+            <div id="dp-dayend-report-card" style="background:#ffffff; max-width:640px; margin:0 auto; border-radius:18px; padding:22px 20px; box-shadow:0 24px 60px rgba(0,0,0,0.45);">
+                <div class="dp-no-print" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:16px; padding-bottom:12px; border-bottom:1px solid #e2e8f0;">
+                    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                        <button type="button" id="dp-print-dayend-btn"
+                            style="background:#f97316; color:#fff; border:none; padding:10px 15px; border-radius:10px; font-size:13px; font-weight:800; cursor:pointer;">
+                            🖨️ Save / Print PDF
+                        </button>
+                        <a href="https://wa.me/?text=${waSummaryText}" target="_blank"
+                            style="background:#16a34a; color:#fff; text-decoration:none; padding:10px 14px; border-radius:10px; font-size:13px; font-weight:800; display:inline-flex; align-items:center;">
+                            📲 Send on WhatsApp
+                        </a>
+                    </div>
+                    <button type="button" id="dp-close-dayend-btn"
+                        style="background:#f1f5f9; color:#0f172a; border:none; padding:10px 14px; border-radius:10px; font-size:13px; font-weight:800; cursor:pointer;">
+                        ✕ Close
+                    </button>
+                </div>
+
+                <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:8px; border-bottom:2px solid #0f172a; padding-bottom:12px; margin-bottom:16px;">
+                    <div>
+                        <div style="font-size:11px; font-weight:800; color:#f97316; text-transform:uppercase; letter-spacing:0.5px;">Day-End Profit & Loss Report</div>
+                        <h2 style="margin:2px 0 0; font-size:21px; font-weight:900; color:#0f172a;">${cafeName}</h2>
+                        ${settings.fssai ? `<div style="font-size:11px; color:#64748b; margin-top:2px;">FSSAI: ${settings.fssai}</div>` : ''}
+                    </div>
+                    <div style="text-align:right; font-size:12px; color:#334155;">
+                        <div><strong>Date:</strong> ${todayISO}</div>
+                        <div><strong>Total Orders:</strong> ${orders.length}</div>
+                    </div>
+                </div>
+
+                <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; margin-bottom:16px;">
+                    <div style="background:#f0fdf4; border:1.5px solid #86efac; border-radius:12px; padding:12px;">
+                        <div style="font-size:10.5px; font-weight:800; color:#15803d; text-transform:uppercase;">Total Sales (Kamani)</div>
+                        <div style="font-size:20px; font-weight:900; color:#0f172a; margin-top:4px;">₹${totalSales.toLocaleString('en-IN')}</div>
+                        <div style="font-size:10.5px; color:#475569; margin-top:3px;">Cash: ₹${cashSales} • UPI: ₹${upiSales}</div>
+                    </div>
+
+                    <div style="background:#fef2f2; border:1.5px solid #fca5a5; border-radius:12px; padding:12px;">
+                        <div style="font-size:10.5px; font-weight:800; color:#b91c1c; text-transform:uppercase;">Total Expenses</div>
+                        <div style="font-size:20px; font-weight:900; color:#dc2626; margin-top:4px;">-₹${totalExpenses.toLocaleString('en-IN')}</div>
+                        <div style="font-size:10.5px; color:#475569; margin-top:3px;">${expenses.length} expense entries</div>
+                    </div>
+
+                    <div style="background:${isProfit ? '#eff6ff' : '#fff1f2'}; border:1.5px solid ${isProfit ? '#93c5fd' : '#fda4af'}; border-radius:12px; padding:12px;">
+                        <div style="font-size:10.5px; font-weight:800; color:${isProfit ? '#1d4ed8' : '#be123c'}; text-transform:uppercase;">
+                            ${isProfit ? 'Net Profit (Bachat)' : 'Net Loss'}
+                        </div>
+                        <div style="font-size:20px; font-weight:900; color:${isProfit ? '#1e3a8a' : '#be123c'}; margin-top:4px;">
+                            ${isProfit ? '' : '-'}₹${Math.abs(netProfit).toLocaleString('en-IN')}
+                        </div>
+                        <div style="font-size:10.5px; color:#475569; margin-top:3px;">Sales minus Expenses</div>
+                    </div>
+                </div>
+
+                <div style="margin-bottom:18px;">
+                    <h3 style="margin:0 0 8px; font-size:14px; font-weight:900; color:#0f172a; text-transform:uppercase;">💸 Today's Expenses Breakdown</h3>
+                    ${expenses.length ? `
+                        <table style="width:100%; border-collapse:collapse; font-size:13px;">
+                            <thead>
+                                <tr style="background:#f8fafc; text-align:left;">
+                                    <th style="padding:7px 8px; border-bottom:1.5px solid #cbd5e1; color:#475569;">Expense</th>
+                                    <th style="padding:7px 8px; border-bottom:1.5px solid #cbd5e1; color:#475569;">Category</th>
+                                    <th style="padding:7px 8px; border-bottom:1.5px solid #cbd5e1; text-align:right; color:#475569;">Amount</th>
+                                </tr>
+                            </thead>
+                            <tbody>${expenseRows}</tbody>
+                        </table>
+                    ` : `<div style="font-size:12.5px; color:#64748b; padding:8px; background:#f8fafc; border-radius:8px;">No expenses recorded today.</div>`}
+                </div>
+
+                <div style="margin-bottom:14px;">
+                    <h3 style="margin:0 0 8px; font-size:14px; font-weight:900; color:#0f172a; text-transform:uppercase;">🍽️ Item-Wise Sales Summary</h3>
+                    ${itemRows ? `
+                        <table style="width:100%; border-collapse:collapse; font-size:13px;">
+                            <thead>
+                                <tr style="background:#f8fafc; text-align:left;">
+                                    <th style="padding:7px 8px; border-bottom:1.5px solid #cbd5e1; color:#475569;">Item Name</th>
+                                    <th style="padding:7px 8px; border-bottom:1.5px solid #cbd5e1; text-align:center; color:#475569;">Qty Sold</th>
+                                    <th style="padding:7px 8px; border-bottom:1.5px solid #cbd5e1; text-align:right; color:#475569;">Total</th>
+                                </tr>
+                            </thead>
+                            <tbody>${itemRows}</tbody>
+                        </table>
+                    ` : `<div style="font-size:12.5px; color:#64748b; padding:8px; background:#f8fafc; border-radius:8px;">No completed orders today.</div>`}
+                </div>
+
+                <div style="text-align:center; font-size:11px; color:#94a3b8; border-top:1px solid #e2e8f0; padding-top:10px; margin-top:12px;">
+                    Generated by DinePlus POS • Powered by Klyntra Technologies
+                </div>
+            </div>
+        `;
+
+        document.body.appendChild(modal);
+        modal.querySelector('#dp-close-dayend-btn').onclick = () => modal.remove();
+        modal.querySelector('#dp-print-dayend-btn').onclick = () => window.print();
+    }
+
+    // Intercept EVERY Day-End Report / PDF button across Owner Dashboard & Control Panel
+    document.addEventListener('click', function (e) {
+        const target = e.target.closest('button, div, li, a');
+        if (!target) return;
+        const txt = (target.textContent || '').trim();
+        if (/day[\s-]*end/i.test(txt) && txt.length < 55) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            const menu = document.getElementById('owner-dropdown-menu');
+            if (menu) menu.style.display = 'none';
+            openProfitDayEndReport27();
+        }
+    }, true);
+
+    setInterval(() => {
+        setupControlPanel26();
+        injectExpensesNavbarTab26();
+    }, 500);
+})();
+
 // પેજ લોડ થાય ત્યારે બધી આઈટમ્સ બતાવો
 renderMenu('All');
