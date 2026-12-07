@@ -6509,5 +6509,383 @@ function openExpensesTab26() {
     }, 500);
 })();
 
+/* ==========================================================================
+   PHASE 28: QR CUSTOMER SILENT ORDER + CROSS-DEVICE FIREBASE SYNC + OWNER BELL
+   ========================================================================== */
+(function () {
+    function getCafeId28() {
+        const params = new URLSearchParams(window.location.search);
+        const urlCafe = (params.get('cafe') || '').trim();
+        if (urlCafe) return urlCafe;
+        return sessionStorage.getItem('dinepulse_active_cafe_id') ||
+               localStorage.getItem('dinepulse_last_cafe_id') ||
+               'dinepluspos';
+    }
+
+    function getTodayISO28() {
+        const d = new Date();
+        const yyyy = d.getFullYear();
+        const mm = String(d.getMonth() + 1).padStart(2, '0');
+        const dd = String(d.getDate()).padStart(2, '0');
+        return `${yyyy}-${mm}-${dd}`;
+    }
+
+    // Detect if this phone is opened by a Customer scanning QR vs Owner POS
+    function isCustomerQrView28() {
+        const params = new URLSearchParams(window.location.search);
+        if (params.has('admin')) return false;
+        const view = (params.get('view') || params.get('mode') || '').toLowerCase();
+        if (view === 'customer' || view === 'qr' || params.get('qr') === '1') return true;
+
+        // If opened via ?table=... without active admin session
+        if (params.has('table')) {
+            const dashBtn = Array.from(document.querySelectorAll('button, a')).find(el =>
+                (el.textContent || '').trim() === 'Owner Dashboard'
+            );
+            if (!dashBtn || dashBtn.offsetParent === null) return true;
+        }
+
+        // Check if header pill is switched to "Menu View"
+        const header = document.querySelector('header, nav, .navbar');
+        if (header && (header.textContent || '').includes('Menu View')) return true;
+
+        return false;
+    }
+
+    /* ----------------------------------------------------------------------
+       1. MUTE BELL ON CUSTOMER'S PHONE (ONLY OWNER'S PHONE SHOULD RING)
+       ---------------------------------------------------------------------- */
+    const origOscStart28 = OscillatorNode.prototype.start;
+    OscillatorNode.prototype.start = function (...args) {
+        if (isCustomerQrView28()) {
+            // Keep customer's phone completely silent when they place an order
+            return;
+        }
+        return origOscStart28.apply(this, args);
+    };
+
+    // Loud Swiggy / Zomato Partner Double-Ring Bell (Plays ONLY on Owner's Device)
+    function playOwnerPartnerBell28() {
+        if (isCustomerQrView28()) return;
+        try {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (!AudioCtx) return;
+            if (!window._dpAudioCtx) window._dpAudioCtx = new AudioCtx();
+            const ctx = window._dpAudioCtx;
+            if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+
+            const compressor = ctx.createDynamicsCompressor();
+            compressor.threshold.setValueAtTime(-14, ctx.currentTime);
+            compressor.knee.setValueAtTime(12, ctx.currentTime);
+            compressor.ratio.setValueAtTime(8, ctx.currentTime);
+            compressor.attack.setValueAtTime(0.003, ctx.currentTime);
+            compressor.release.setValueAtTime(0.15, ctx.currentTime);
+            compressor.connect(ctx.destination);
+
+            const strikeNote = (startTime, freq, duration, vol) => {
+                const osc1 = ctx.createOscillator();
+                const gain1 = ctx.createGain();
+                osc1.type = 'triangle';
+                osc1.frequency.setValueAtTime(freq, startTime);
+                gain1.gain.setValueAtTime(0.001, startTime);
+                gain1.gain.exponentialRampToValueAtTime(vol, startTime + 0.012);
+                gain1.gain.exponentialRampToValueAtTime(0.0008, startTime + duration);
+                osc1.connect(gain1);
+                gain1.connect(compressor);
+                origOscStart28.call(osc1, startTime);
+                osc1.stop(startTime + duration + 0.02);
+
+                const osc2 = ctx.createOscillator();
+                const gain2 = ctx.createGain();
+                osc2.type = 'sine';
+                osc2.frequency.setValueAtTime(freq * 2, startTime);
+                gain2.gain.setValueAtTime(0.001, startTime);
+                gain2.gain.exponentialRampToValueAtTime(vol * 0.55, startTime + 0.008);
+                gain2.gain.exponentialRampToValueAtTime(0.0005, startTime + duration * 0.65);
+                osc2.connect(gain2);
+                gain2.connect(compressor);
+                origOscStart28.call(osc2, startTime);
+                osc2.stop(startTime + duration + 0.02);
+            };
+
+            const now = ctx.currentTime + 0.02;
+            // Ring 1
+            strikeNote(now + 0.00, 659.25, 0.35, 0.85);
+            strikeNote(now + 0.12, 880.00, 0.35, 0.90);
+            strikeNote(now + 0.24, 1108.73, 0.45, 0.95);
+            strikeNote(now + 0.36, 1318.51, 0.65, 1.00);
+            // Ring 2
+            const r2 = now + 0.65;
+            strikeNote(r2 + 0.00, 659.25, 0.35, 0.85);
+            strikeNote(r2 + 0.12, 880.00, 0.35, 0.90);
+            strikeNote(r2 + 0.24, 1108.73, 0.45, 0.95);
+            strikeNote(r2 + 0.36, 1318.51, 0.75, 1.00);
+        } catch (e) {}
+    }
+
+    // Unlock mobile AudioContext on Owner's first touch so incoming orders always ring loudly
+    function unlockOwnerAudio28() {
+        if (isCustomerQrView28()) return;
+        try {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (!AudioCtx) return;
+            if (!window._dpAudioCtx) window._dpAudioCtx = new AudioCtx();
+            if (window._dpAudioCtx.state === 'suspended') {
+                window._dpAudioCtx.resume().catch(() => {});
+            }
+        } catch (e) {}
+    }
+    ['touchstart', 'click'].forEach(evt => {
+        document.addEventListener(evt, unlockOwnerAudio28, { passive: true });
+    });
+
+    /* ----------------------------------------------------------------------
+       2. ENSURE QR CODE ALWAYS ENCODES EXACT ?cafe=...&table=...&view=customer
+       ---------------------------------------------------------------------- */
+    function patchQrCodeModalLinks28() {
+        const cid = getCafeId28();
+        const tableSel = document.getElementById('table-options');
+        const tableVal = tableSel ? (tableSel.value || 'Table 1') : 'Table 1';
+
+        const cleanQrUrl = new URL(window.location.origin + window.location.pathname);
+        cleanQrUrl.searchParams.set('cafe', cid);
+        cleanQrUrl.searchParams.set('table', tableVal);
+        cleanQrUrl.searchParams.set('view', 'customer');
+        const finalQrHref = cleanQrUrl.toString();
+
+        // Update any QR image inside visible QR modal so scanning opens exact outlet in Customer Mode
+        document.querySelectorAll('img').forEach(img => {
+            if (!img.src || img.dataset.qrPatched28 === finalQrHref) return;
+            if (img.src.includes('qrserver.com') || img.src.includes('chart.googleapis.com') || (img.alt || '').toLowerCase().includes('qr')) {
+                img.dataset.qrPatched28 = finalQrHref;
+                img.src = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(finalQrHref)}`;
+            }
+        });
+    }
+
+    /* ----------------------------------------------------------------------
+       3. CAPTURE ORDER ON CUSTOMER PHONE & PUSH DIRECTLY TO FIREBASE
+       ---------------------------------------------------------------------- */
+    let lastQrPushSig28 = '';
+    let lastQrPushTime28 = 0;
+
+    function extractCartItemsFromDomOrStorage28() {
+        // Try reading from common localStorage cart keys first
+        const cartKeys = ['dinepulse_cart', 'cart', 'dp_cart', `dinepulse_cart_${getCafeId28()}`];
+        for (const k of cartKeys) {
+            try {
+                const raw = JSON.parse(localStorage.getItem(k) || 'null');
+                if (Array.isArray(raw) && raw.length) {
+                    return raw.map(it => ({
+                        name: it.name || it.title || 'Item',
+                        price: Number(it.price) || 0,
+                        qty: Number(it.qty || it.quantity) || 1
+                    }));
+                }
+            } catch (e) {}
+        }
+
+        // Fallback: scrape visible cart rows inside checkout modal
+        const items = [];
+        const modal = Array.from(document.querySelectorAll('div')).find(d => {
+            const t = d.textContent || '';
+            return (t.includes('Place Order') || t.includes('Confirm Order')) && d.offsetHeight > 180 && d.offsetHeight < 900;
+        });
+        if (modal) {
+            modal.querySelectorAll('div, li, tr').forEach(row => {
+                if (row.children.length > 4) return;
+                const txt = (row.textContent || '').trim();
+                const m = txt.match(/^([A-Za-z0-9\s&()+-]{2,40})\s*(?:x|\*|×)?\s*(\d+)?\s*₹\s*(\d+)/);
+                if (m && !txt.toLowerCase().includes('total')) {
+                    const qty = Number(m[2]) || 1;
+                    const rowPrice = Number(m[3]) || 0;
+                    items.push({
+                        name: m[1].trim(),
+                        qty,
+                        price: qty > 0 ? Math.round(rowPrice / qty) : rowPrice
+                    });
+                }
+            });
+        }
+        return items;
+    }
+
+    document.addEventListener('click', function (e) {
+        const btn = e.target.closest('button');
+        if (!btn) return;
+        const btnText = (btn.textContent || '').trim();
+        if (!/(place\s*order|confirm\s*order|submit\s*order|send\s*order)/i.test(btnText)) return;
+
+        const cid = getCafeId28();
+        const params = new URLSearchParams(window.location.search);
+        const tableSel = document.getElementById('table-options');
+        const tableName = params.get('table') || (tableSel ? tableSel.value : 'Table 1') || 'Table 1';
+
+        const items = extractCartItemsFromDomOrStorage28();
+        let totalAmt = items.reduce((s, it) => s + (it.price * it.qty), 0);
+
+        // If totalAmt is 0, read grand total ₹ number from modal text
+        if (!totalAmt) {
+            const box = btn.closest('div[style*="fixed"], div[class*="modal"], form') || document.body;
+            const matches = Array.from((box.textContent || '').matchAll(/₹\s*(\d+(?:\.\d+)?)/g)).map(m => Number(m[1]));
+            if (matches.length) totalAmt = Math.max(...matches);
+        }
+
+        if (!totalAmt && !items.length) return;
+
+        // Read optional customer name & phone from modal inputs
+        const scope = btn.closest('div[style*="fixed"], div[class*="modal"], form') || document;
+        const inputs = Array.from(scope.querySelectorAll('input'));
+        const nameInp = inputs.find(i => /name/i.test(i.placeholder || i.name || i.id || ''));
+        const phoneInp = inputs.find(i => i.type === 'tel' || /phone|mobile|whatsapp/i.test(i.placeholder || i.name || i.id || ''));
+
+        const sig = `${cid}|${tableName}|${totalAmt}|${items.length}`;
+        if (sig === lastQrPushSig28 && Date.now() - lastQrPushTime28 < 5000) return;
+        lastQrPushSig28 = sig;
+        lastQrPushTime28 = Date.now();
+
+        const orderId = 'ORD_' + Date.now();
+        const orderPayload = {
+            id: orderId,
+            orderId: orderId,
+            cafeId: cid,
+            table: tableName,
+            customerName: (nameInp?.value || '').trim() || 'QR Guest',
+            customerPhone: (phoneInp?.value || '').trim() || '',
+            items: items.length ? items : [{ name: 'QR Menu Order', qty: 1, price: totalAmt }],
+            total: totalAmt,
+            grandTotal: totalAmt,
+            status: 'pending',
+            paymentMode: 'Pending',
+            source: 'QR Scan',
+            date: getTodayISO28(),
+            createdAt: Date.now()
+        };
+
+        if (typeof firebase !== 'undefined' && firebase.apps.length) {
+            firebase.database().ref(`tenants/${cid}/orders/${orderId}`).set(orderPayload).catch(() => {});
+            firebase.database().ref(`cafes/${cid}/orders/${orderId}`).set(orderPayload).catch(() => {});
+        }
+    }, true);
+
+    /* ----------------------------------------------------------------------
+       4. REAL-TIME INCOMING ORDER LISTENER & ALERT ON OWNER'S PHONE
+       ---------------------------------------------------------------------- */
+    let listeningCafe28 = '';
+    const knownOrderIds28 = new Set();
+    let recentAlertSigs28 = [];
+    let initialSnapshotDone28 = false;
+
+    function showOwnerNewOrderBanner28(order) {
+        const old = document.getElementById('dp-owner-live-order-toast');
+        if (old) old.remove();
+
+        const toast = document.createElement('div');
+        toast.id = 'dp-owner-live-order-toast';
+        toast.style.cssText = 'position:fixed; top:14px; left:50%; transform:translateX(-50%); width:92%; max-width:420px; background:#0f172a; color:#fff; border:2px solid #f97316; border-radius:16px; padding:14px 16px; z-index:2147483647; box-shadow:0 20px 50px rgba(0,0,0,0.5); font-family:system-ui,-apple-system,sans-serif; display:flex; align-items:center; justify-content:space-between; gap:10px;';
+        toast.innerHTML = `
+            <div>
+                <div style="font-size:11px; font-weight:800; color:#fb923c; text-transform:uppercase; letter-spacing:0.5px;">🔔 New QR Order Received!</div>
+                <div style="font-size:15px; font-weight:900; margin-top:2px;">${order.table || 'Counter'} • ₹${Number(order.total || order.grandTotal || 0).toLocaleString('en-IN')}</div>
+                <div style="font-size:11.5px; color:#cbd5e1; margin-top:1px;">Customer: ${order.customerName || 'Guest'}</div>
+            </div>
+            <button type="button" id="dp-view-new-order-btn"
+                style="background:#f97316; color:#fff; border:none; padding:9px 13px; border-radius:10px; font-size:12.5px; font-weight:800; cursor:pointer; white-space:nowrap;">
+                View Order →
+            </button>
+        `;
+        document.body.appendChild(toast);
+
+        toast.querySelector('#dp-view-new-order-btn').onclick = () => {
+            toast.remove();
+            const dashBtn = Array.from(document.querySelectorAll('button, a')).find(el =>
+                (el.textContent || '').trim() === 'Owner Dashboard'
+            );
+            if (dashBtn) dashBtn.click();
+        };
+
+        setTimeout(() => { if (toast.parentNode) toast.remove(); }, 12000);
+    }
+
+    function syncOrderIntoLocalStorage28(cid, key, order) {
+        ['dinepulse_orders', `dinepulse_orders_${cid}`].forEach(storageKey => {
+            try {
+                const raw = JSON.parse(localStorage.getItem(storageKey) || '{}');
+                if (Array.isArray(raw)) {
+                    if (!raw.some(x => x && (x.id === key || x.orderId === key))) {
+                        raw.unshift({ ...order, id: key });
+                        localStorage.setItem(storageKey, JSON.stringify(raw));
+                    }
+                } else {
+                    const obj = raw || {};
+                    if (!obj[key]) {
+                        obj[key] = { ...order, id: key };
+                        localStorage.setItem(storageKey, JSON.stringify(obj));
+                    }
+                }
+            } catch (e) {}
+        });
+    }
+
+    function handleIncomingOrderSnapshot28(cid, key, order) {
+        if (!order || typeof order !== 'object') return;
+        if (knownOrderIds28.has(key)) return;
+        knownOrderIds28.add(key);
+
+        syncOrderIntoLocalStorage28(cid, key, order);
+
+        if (!initialSnapshotDone28) return;
+
+        // Ignore old orders older than 3 minutes
+        const created = Number(order.createdAt || order.timestamp || Date.now());
+        if (Date.now() - created > 180000) return;
+
+        // Deduplicate if both tenants/ and cafes/ fire for the exact same order
+        const sig = `${order.table || ''}|${order.total || order.grandTotal || 0}`;
+        const now = Date.now();
+        recentAlertSigs28 = recentAlertSigs28.filter(x => now - x.t < 6000);
+        if (recentAlertSigs28.some(x => x.sig === sig)) return;
+        recentAlertSigs28.push({ sig, t: now });
+
+        // Ring loud partner bell ONLY on Owner's phone & show alert banner
+        playOwnerPartnerBell28();
+        showOwnerNewOrderBanner28(order);
+    }
+
+    function startOwnerFirebaseOrderListener28() {
+        if (isCustomerQrView28()) return;
+        if (typeof firebase === 'undefined' || !firebase.apps.length) return;
+
+        const cid = getCafeId28();
+        if (listeningCafe28 === cid) return;
+        listeningCafe28 = cid;
+        initialSnapshotDone28 = false;
+
+        const paths = [`tenants/${cid}/orders`, `cafes/${cid}/orders`];
+        paths.forEach(path => {
+            const ref = firebase.database().ref(path);
+            ref.once('value').then(snap => {
+                const val = snap.val() || {};
+                Object.entries(val).forEach(([k, v]) => {
+                    knownOrderIds28.add(k);
+                    syncOrderIntoLocalStorage28(cid, k, v);
+                });
+                setTimeout(() => { initialSnapshotDone28 = true; }, 1000);
+            }).catch(() => {
+                initialSnapshotDone28 = true;
+            });
+
+            ref.on('child_added', snap => {
+                handleIncomingOrderSnapshot28(cid, snap.key, snap.val());
+            });
+        });
+    }
+
+    setInterval(() => {
+        patchQrCodeModalLinks28();
+        startOwnerFirebaseOrderListener28();
+    }, 700);
+})();
+
 // પેજ લોડ થાય ત્યારે બધી આઈટમ્સ બતાવો
 renderMenu('All');
