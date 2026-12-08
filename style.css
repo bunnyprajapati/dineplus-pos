@@ -2671,3 +2671,71 @@ nav, header {
         grid-column: span 2 !important;
     }
 }
+
+#expenses-view,
+#dp-expenses-section,
+#dp-expenses-section * {
+    box-sizing: border-box !important;
+}
+
+#expenses-view {
+    width: 100% !important;
+    max-width: 100vw !important;
+    overflow-x: hidden !important;
+}
+
+#dp-expenses-section {
+    width: 100% !important;
+    max-width: 1120px !important;
+    margin: 14px auto !important;
+    padding: 0 12px 28px !important;
+}
+
+#dp-expenses-section > div {
+    width: 100% !important;
+    max-width: 100% !important;
+    overflow: hidden !important;
+}
+
+@media (max-width: 680px) {
+    #dp-expenses-section {
+        padding: 0 10px 24px !important;
+    }
+
+    #dp-expenses-section > div {
+        padding: 16px 12px !important;
+        border-radius: 16px !important;
+    }
+
+    #dp-exp-stats-grid {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important;
+        gap: 8px !important;
+    }
+
+    #dp-exp-form-grid {
+        display: grid !important;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important;
+        gap: 8px !important;
+        padding: 10px !important;
+        width: 100% !important;
+    }
+
+    #dp-exp-form-grid input,
+    #dp-exp-form-grid select,
+    #dp-exp-form-grid button {
+        width: 100% !important;
+        min-width: 0 !important;
+        max-width: 100% !important;
+        font-size: 13px !important;
+    }
+
+    /* Full width for Expense Name & Add Button */
+    #dp-exp-title,
+    #dp-exp-submit {
+        grid-column: 1 / -1 !important;
+    }
+
+    #dp-exp-submit {
+        padding: 11px !important;
+    }
+}
