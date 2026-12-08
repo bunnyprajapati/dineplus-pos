@@ -1493,7 +1493,6 @@ window.deleteMenuItemFromEditor = function () {
         u.searchParams.set('view', 'customer');
         return u.toString();
     }
-
     window.openQrModal = function () {
         const modal = document.getElementById('qr-modal');
         if (!modal) return;
@@ -1501,9 +1500,26 @@ window.deleteMenuItemFromEditor = function () {
         const qrUrl = buildTenantQrUrl();
         const qrApi = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(qrUrl)}`;
 
+        // 1. Show Client's Cafe Name in the top black pill badge
+        const brandTag = modal.querySelector('.qr-brand-tag');
+        if (brandTag) {
+            brandTag.innerHTML = `<i class="fa-solid fa-mug-hot"></i> ${cpSettings.cafeName || 'DinePlus POS'}`;
+        }
+
+        // 2. Add "Powered by DinePlus POS" at the bottom of the QR stand card
+        const qrImg = document.getElementById('table-qr-img');
+        const tentCard = qrImg ? qrImg.parentElement : null;
+        if (tentCard && !tentCard.querySelector('#dp-qr-powered-by')) {
+            const powered = document.createElement('div');
+            powered.id = 'dp-qr-powered-by';
+            powered.style.cssText = 'margin-top:10px; padding-top:8px; border-top:1px dashed #cbd5e1; font-size:11px; font-weight:800; color:#64748b;';
+            powered.innerHTML = `Powered by <span style="color:#ea580c;">DinePlus POS</span>`;
+            tentCard.appendChild(powered);
+        }
+
         if (document.getElementById('qr-modal-title')) document.getElementById('qr-modal-title').textContent = `${tbl} QR Code`;
         if (document.getElementById('qr-tent-table')) document.getElementById('qr-tent-table').textContent = tbl;
-        if (document.getElementById('table-qr-img')) document.getElementById('table-qr-img').src = qrApi;
+        if (qrImg) qrImg.src = qrApi;
 
         modal.classList.add('show');
         modal.style.display = 'flex';
@@ -1883,7 +1899,7 @@ window.deleteMenuItemFromEditor = function () {
 
         const waText = encodeURIComponent(
             `📊 *${cpSettings.cafeName} — Day-End Profit & Loss (${todayISO})*\n\n` +
-            `💰 *Total Kamani (Sales):* ₹${totalSales}\n` +
+            `💰 *Total Sales:* ₹${totalSales}\n` +
             `💸 *Total Expenses:* -₹${totalExpenses}\n` +
             `✅ *${isProfit ? 'Net Profit (Bachat)' : 'Net Loss'}:* ${isProfit ? '' : '-'}₹${Math.abs(netProfit)}\n` +
             `🧾 *Total Orders:* ${orders.length}`
@@ -3009,7 +3025,7 @@ window.deleteMenuItemFromEditor = function () {
             document.body.appendChild(btn);
         }
 
-        // Mode A: Customer scanned Table / Counter QR Code (No password required)
+        // Mode A: Customer scanned Table / Counter QR Code (No password required)x
         if (isQrCustomerMode) {
             activeCafeId = qrCafeParam || 'dinepluspos';
             loadTenantState(activeCafeId);
