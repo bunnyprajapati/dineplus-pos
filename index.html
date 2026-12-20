@@ -254,13 +254,22 @@
                 <span class="modal-table-badge" id="modal-table-label">Table 1</span>
                 <h3>Order Summary</h3>
             </div>
-            <button class="close-model-btn" onclick="closeCartModel()">
+            <button class="close-modal-btn" onclick="closeCartModal()">
                 <i class="fa-solid fa-xmark"></i>
             </button>
         </div>
 
         <div id="cart-modal-body" class="modal-body">
             <div id="cart-item-list" class="cart-item-list"></div>
+
+            <div class="stall-customer-box" id="stall-customer-box" style="display: none;">
+    <label for="customer-name-input">
+        <i class="fa-solid fa-user"></i> Your Name <span style="color:#dc2626;">*</span>
+        <small>(Order token mate)</small>
+    </label>
+    <input type="text" id="customer-name-input" placeholder="e.g. Rahul, Priya..." maxlength="30" autocomplete="name">
+    <div id="customer-name-error" class="customer-name-error" style="display: none;"></div>
+</div>
 
             <div class="order-note-box">
                 <i class="fa-regular fa-note-sticky"></i>
@@ -289,14 +298,19 @@
         </div>
 
         <div class="order-success-box" id="order-success-box" style="display: none;">
-            <div class="success-icon">
-                <i class="fa-solid fa-check"></i>
-            </div>
-            <h3>Order Sent to Kitchen!</h3>
-            <p id="success-order-id">Order #1 Table 1</p>
-            <span class="success-subtext">Your food is being prepared. Track live status in Owner Dashboard.</span>
-            <button class="done-btn" onclick="closeCartModal()">Back to Menu</button>
-        </div>
+    <div class="success-icon">
+        <i class="fa-solid fa-check"></i>
+    </div>
+    <h3>Order Sent to Kitchen!</h3>
+    <div id="success-token-card" class="success-token-card" style="display: none;">
+        <span class="token-card-label">YOUR TOKEN NUMBER</span>
+        <div class="token-card-num" id="success-token-num">#01</div>
+        <div class="token-card-name" id="success-token-name"></div>
+    </div>
+    <p id="success-order-id">Order #1 Table 1</p>
+    <span class="success-subtext" id="success-subtext">Your food is being prepared. Track live status on menu.</span>
+    <button class="done-btn" onclick="closeCartModal()">Back to Menu</button>
+</div>
     </div>
 </div>
 
@@ -412,6 +426,5 @@
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
 <script src="script.js"></script>
-<script src="sw.js"></script>
 </body>
 </html>

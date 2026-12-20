@@ -302,6 +302,7 @@ window.openCartModal = function () {
     const successEl = document.getElementById('order-success-box');
     if (bodyEl) bodyEl.style.display = 'block';
     if (successEl) successEl.style.display = 'none';
+    if (typeof window.syncStallCartField === 'function') window.syncStallCartField();
 
     window.renderCartItems();
     modal.classList.add('show');
@@ -381,8 +382,6 @@ window.renderOwnerDashboard = function (filterStatus = currentOrderFilter) {
                 <p>Customer Menu mathi order place karo etle ahi live dekhase.</p>
             </div>
         `;
-        if (typeof window.savePosData === 'function') window.savePosData();
-        return;
     }
 
     grid.innerHTML = filteredOrders.map(order => {
@@ -394,8 +393,9 @@ window.renderOwnerDashboard = function (filterStatus = currentOrderFilter) {
             </div>
         `).join('');
 
+        const esc = window.escHtml || (s => String(s || ''));
         const noteHTML = order.note
-            ? `<div class="kot-note"><i class="fa-regular fa-note-sticky"></i> Note: ${order.note}</div>`
+            ? `<div class="kot-note"><i class="fa-regular fa-note-sticky"></i> Note: ${esc(order.note)}</div>`
             : '';
 
         const st = (order.status || 'Pending').trim();
@@ -419,7 +419,10 @@ window.renderOwnerDashboard = function (filterStatus = currentOrderFilter) {
                 <div>
                     <div class="order-card-top">
                         <div>
-                            <div class="order-id-badge">Order #${order.id} • ${order.table || 'Table 1'}</div>
+                            ${(order.orderType === 'stall' || order.table === 'Counter' || order.customerName)
+                                ? `<div class="order-id-badge"><span class="kot-token-pill">TOKEN ${order.tokenLabel || `#${String(order.id).padStart(2, '0')}`}</span></div>
+                                   <div class="kot-cust-name"><i class="fa-solid fa-user" style="color:#ea580c;"></i> ${esc(order.customerName || 'Walk-in')}</div>`
+                                : `<div class="order-id-badge">Order #${order.id} • ${esc(order.table || 'Table 1')}</div>`}
                             <div class="order-meta"><i class="fa-regular fa-clock"></i> ${order.time || ''}</div>
                         </div>
                         <span class="status-pill ${st}">${st}</span>
@@ -449,6 +452,9 @@ window.updateOrderStatus = function (orderId, nextStatus) {
     const order = orders.find(o => o.id === orderId);
     if (order) {
         order.status = nextStatus;
+        if (typeof window.patchOrderInCloud === 'function') {
+            window.patchOrderInCloud(order, { status: nextStatus });
+        }
         window.renderOwnerDashboard();
     }
 };
@@ -458,6 +464,9 @@ window.completeOrderWithPayment = function (orderId, method) {
     if (order) {
         order.status = 'Completed';
         order.paymentMethod = method;
+        if (typeof window.patchOrderInCloud === 'function') {
+            window.patchOrderInCloud(order, { status: 'Completed', paymentMethod: method });
+        }
         window.renderOwnerDashboard();
     }
 };
@@ -936,8 +945,38 @@ window.deleteMenuItemFromEditor = function () {
     };
 
     const qrCafeParam = (new URLSearchParams(window.location.search).get('cafe') || '').toLowerCase().trim();
+    const qrModeParam = (new URLSearchParams(window.location.search).get('mode') || '').toLowerCase().trim();
     const qrTableParam = new URLSearchParams(window.location.search).get('table') || '';
-    const isQrCustomerMode = Boolean(qrTableParam) || new URLSearchParams(window.location.search).get('view') === 'customer';
+    const isQrCustomerMode = Boolean(qrTableParam) || qrModeParam === 'stall' || new URLSearchParams(window.location.search).get('view') === 'customer';
+
+    function isStallMode() {
+        return cpSettings.shopMode === 'counter' ||
+               qrModeParam === 'stall' ||
+               String(qrTableParam || '').toLowerCase() === 'counter';
+    }
+
+    window.escHtml = function (str) {
+        return String(str || '').replace(/[&<>"']/g, ch => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[ch]));
+    };
+
+    window.syncStallCartField = function () {
+        const box = document.getElementById('stall-customer-box');
+        const inp = document.getElementById('customer-name-input');
+        const err = document.getElementById('customer-name-error');
+        const labelEl = document.getElementById('modal-table-label');
+        if (err) err.style.display = 'none';
+        if (isStallMode()) {
+            if (box) box.style.display = 'block';
+            if (labelEl) labelEl.textContent = 'Counter / Self-Pickup';
+            if (inp && !inp.value) {
+                inp.value = localStorage.getItem('dineplus_cust_name') || '';
+            }
+        } else {
+            if (box) box.style.display = 'none';
+        }
+    };
 
     let activeCafeId = qrCafeParam || sessionStorage.getItem(SESSION_KEY) || '';
     let cpSettings = Object.assign({}, defaultCpSettings);
@@ -1097,8 +1136,6 @@ window.deleteMenuItemFromEditor = function () {
 
         if (db && !isApplyingRemote) {
             db.ref(`tenants/${cid}`).update({
-                orders: orders,
-                orderCounter: orderCounter,
                 menuItems: menuItems,
                 settings: cpSettings,
                 expenses: expensesList,
@@ -1111,19 +1148,40 @@ window.deleteMenuItemFromEditor = function () {
 
     function normalizeOrdersFromFirebase(rawOrders) {
         if (!rawOrders) return [];
-        if (Array.isArray(rawOrders)) return rawOrders.filter(Boolean);
-        return Object.entries(rawOrders).map(([k, v], idx) => {
+        const entries = Array.isArray(rawOrders)
+            ? rawOrders.map((v, idx) => [String(idx), v])
+            : Object.entries(rawOrders);
+        return entries.map(([k, v], idx) => {
             if (!v || typeof v !== 'object') return null;
-            const numericId = Number(v.id) || (idx + 1);
+            const numericId = Number(v.tokenNumber || v.id) || (idx + 1);
             const rawSt = String(v.status || 'Pending');
             const cleanSt = rawSt.charAt(0).toUpperCase() + rawSt.slice(1).toLowerCase();
             return Object.assign({}, v, {
+                _fbKey: k,
                 id: numericId,
+                tokenNumber: numericId,
+                tokenLabel: v.tokenLabel || `#${String(numericId).padStart(2, '0')}`,
                 status: cleanSt === 'Paid' ? 'Completed' : cleanSt,
                 paymentMethod: v.paymentMethod || (v.paymentMode && v.paymentMode !== 'Pending' ? v.paymentMode : '')
             });
-        }).filter(Boolean);
+        }).filter(Boolean)
+          .sort((a, b) => (Number(b.createdAt) || b.id) - (Number(a.createdAt) || a.id));
     }
+
+    window.patchOrderInCloud = function (order, fields) {
+        const cid = getActiveId();
+        if (db && order && order._fbKey) {
+            db.ref(`tenants/${cid}/orders/${order._fbKey}`).update(fields).catch(() => {});
+        }
+        try {
+            localStorage.setItem(`dinepulse_pos_data_${cid}`, JSON.stringify({
+                orders: orders,
+                orderCounter: orderCounter,
+                savedMenu: menuItems,
+                stockMap: menuItems.reduce((acc, item) => { acc[item.id] = item.stock; return acc; }, {})
+            }));
+        } catch (e) {}
+    };
 
     function attachTenantListener(cid) {
         if (!db || !cid || getDeletedIds().includes(cid)) return;
@@ -1195,7 +1253,10 @@ window.deleteMenuItemFromEditor = function () {
                         const newest = orders.find(o => Number(o.id) === newMaxId);
                         playOrderChime();
                         if (newest) {
-                            showOwnerToast(`New Order #${newest.id} • ${newest.table || 'Table 1'} (₹${newest.total})`);
+                            const toastLabel = newest.customerName
+                                ? `New Token ${newest.tokenLabel} • ${newest.customerName} (₹${newest.total})`
+                                : `New Order #${newest.id} • ${newest.table || 'Table 1'} (₹${newest.total})`;
+                            showOwnerToast(toastLabel);
                         }
                     }
                 }
@@ -1277,75 +1338,181 @@ window.deleteMenuItemFromEditor = function () {
     }
 
     // --- Unified Order Placement (Customer QR Silent + Owner Live Sync) ---
-    window.placeOrder = function () {
+   let isPlacingOrder = false;
+
+    function formatTokenLabel(num) {
+        return `#${String(num).padStart(2, '0')}`;
+    }
+
+    window.placeOrder = async function () {
+        if (isPlacingOrder) return;
         if (!isPosActive) {
             alert('Kitchen is currently closed! Switch POS status to ACTIVE from Control Panel.');
             return;
         }
         if (Object.keys(cart).length === 0) return;
 
-        const isStall = cpSettings.shopMode === 'counter';
-        const tableEl = document.getElementById('table-select');
-        const noteEl = document.getElementById('order-note');
-        const table = qrTableParam || (isStall ? 'Counter' : (tableEl ? tableEl.value : 'Table 1'));
-        const note = noteEl ? noteEl.value.trim() : '';
+        const stall = isStallMode();
+        const nameEl = document.getElementById('customer-name-input');
+        const nameErrEl = document.getElementById('customer-name-error');
+        let customerName = nameEl ? nameEl.value.trim().slice(0, 30) : '';
 
-        const orderedItems = [];
-        let subtotal = 0;
-
-        for (const [id, qty] of Object.entries(cart)) {
-            const item = menuItems.find(m => m.id == id);
-            if (item) {
-                item.stock = Math.max(0, (Number(item.stock) || 0) - qty);
-                orderedItems.push({ name: item.name, qty: qty, price: item.price });
-                subtotal += item.price * qty;
+        if (stall) {
+            if (isQrCustomerMode || currentViewRole === 'customer') {
+                if (customerName.length < 2) {
+                    if (nameErrEl) {
+                        nameErrEl.textContent = 'Order token mate tamaro name lakho (min 2 letters).';
+                        nameErrEl.style.display = 'block';
+                    }
+                    if (nameEl) nameEl.focus();
+                    return;
+                }
+            } else if (!customerName) {
+                customerName = 'Walk-in';
             }
         }
+        if (nameErrEl) nameErrEl.style.display = 'none';
 
-        const gst = Math.round(subtotal * 0.05);
-        const grandTotal = subtotal + gst;
-        const nextId = orders.reduce((m, o) => Math.max(m, Number(o.id) || 0), 0) + 1;
-        orderCounter = nextId + 1;
+        const tableEl = document.getElementById('table-select');
+        const noteEl = document.getElementById('order-note');
+        const table = stall ? 'Counter' : (qrTableParam || (tableEl ? tableEl.value : 'Table 1'));
+        const note = noteEl ? noteEl.value.trim().slice(0, 100) : '';
 
-        const newOrder = {
-            id: nextId,
-            table: table,
-            items: orderedItems,
-            note: note,
-            total: grandTotal,
-            status: 'Pending',
-            date: getTodayISO(0),
-            time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        };
+        const submitBtn = document.querySelector('.place-order-btn');
+        const prevBtnHtml = submitBtn ? submitBtn.innerHTML : '';
+        isPlacingOrder = true;
+        if (submitBtn) {
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = `<span><i class="fa-solid fa-spinner fa-spin"></i> Generating Token...</span><span></span>`;
+        }
 
-        orders.unshift(newOrder);
-
-        // Track customer's own order ID for 3-step live tracker
-        const cid = getActiveId();
         try {
-            const myIds = JSON.parse(localStorage.getItem(`dinepulse_cust_my_orders_${cid}`) || '[]');
-            myIds.push(String(nextId));
-            localStorage.setItem(`dinepulse_cust_my_orders_${cid}`, JSON.stringify(myIds.slice(-15)));
-        } catch (e) {}
+            const cid = getActiveId();
+            const todayStr = getTodayISO(0);
 
-        cart = {};
-        if (noteEl) noteEl.value = '';
-        renderMenu(currentCategory);
-        updateFloatingCart();
-        window.renderInventory();
-        window.renderOwnerDashboard();
-        window.savePosData();
+            const orderedItems = [];
+            const stockChanges = [];
+            let subtotal = 0;
 
-        const bodyEl = document.getElementById('cart-modal-body');
-        const successIdEl = document.getElementById('success-order-id');
-        const successBoxEl = document.getElementById('order-success-box');
-        if (bodyEl) bodyEl.style.display = 'none';
-        if (successIdEl) successIdEl.textContent = `Order #${nextId} • ${table} • ₹${grandTotal}`;
-        if (successBoxEl) successBoxEl.style.display = 'flex';
+            for (const [id, qty] of Object.entries(cart)) {
+                const idx = menuItems.findIndex(m => m.id == id);
+                if (idx !== -1) {
+                    const item = menuItems[idx];
+                    const cleanQty = Number(qty) || 1;
+                    item.stock = Math.max(0, (Number(item.stock) || 0) - cleanQty);
+                    orderedItems.push({ name: item.name, qty: cleanQty, price: item.price });
+                    stockChanges.push({ idx, qty: cleanQty });
+                    subtotal += item.price * cleanQty;
+                }
+            }
 
-        // Play bell ONLY if placed by Owner at counter (Customer QR phone stays silent!)
-        if (!isQrCustomerMode && currentViewRole === 'owner') {
-            playOrderChime();
+            const gst = Math.round(subtotal * 0.05);
+            const grandTotal = subtotal + gst;
+
+            // Atomic daily token number (2 customers ek sathe order kare to pan #01 ane #02 alag j!)
+            let tokenNum = orders.reduce((m, o) => Math.max(m, Number(o.tokenNumber || o.id) || 0), 0) + 1;
+            if (db) {
+                const txRes = await db.ref(`tenants/${cid}/tokenCounters/${todayStr}`).transaction(cur => (Number(cur) || 0) + 1);
+                if (txRes && txRes.committed && txRes.snapshot) {
+                    tokenNum = Number(txRes.snapshot.val()) || tokenNum;
+                }
+            }
+            const tokenLabel = formatTokenLabel(tokenNum);
+            orderCounter = tokenNum + 1;
+
+            const newOrder = {
+                id: tokenNum,
+                tokenNumber: tokenNum,
+                tokenLabel: tokenLabel,
+                orderType: stall ? 'stall' : 'table',
+                table: table,
+                customerName: customerName,
+                items: orderedItems,
+                note: note,
+                total: grandTotal,
+                status: 'Pending',
+                date: todayStr,
+                time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                createdAt: Date.now()
+            };
+
+            if (db) {
+                const pushRef = db.ref(`tenants/${cid}/orders`).push();
+                newOrder._fbKey = pushRef.key;
+                const cloudOrder = Object.assign({}, newOrder);
+                delete cloudOrder._fbKey;
+                await pushRef.set(cloudOrder);
+                db.ref(`tenants/${cid}/businessDate`).set(todayStr).catch(() => {});
+
+                stockChanges.forEach(({ idx, qty }) => {
+                    db.ref(`tenants/${cid}/menuItems/${idx}/stock`).transaction(cur => {
+                        if (cur === null || cur === undefined) return menuItems[idx].stock;
+                        return Math.max(0, Number(cur) - qty);
+                    }).catch(() => {});
+                });
+            } else {
+                orders.unshift(newOrder);
+                window.savePosData();
+            }
+
+            if (!orders.some(o => (newOrder._fbKey && o._fbKey === newOrder._fbKey))) {
+                orders.unshift(newOrder);
+            }
+
+            try {
+                if (customerName && customerName !== 'Walk-in') {
+                    localStorage.setItem('dineplus_cust_name', customerName);
+                }
+                const myList = JSON.parse(localStorage.getItem(`dinepulse_cust_my_orders_${cid}`) || '[]');
+                myList.push({
+                    key: newOrder._fbKey || '',
+                    id: String(tokenNum),
+                    date: todayStr
+                });
+                localStorage.setItem(`dinepulse_cust_my_orders_${cid}`, JSON.stringify(myList.slice(-15)));
+            } catch (e) {}
+
+            cart = {};
+            if (noteEl) noteEl.value = '';
+            renderMenu(currentCategory);
+            updateFloatingCart();
+            window.renderInventory();
+            window.renderOwnerDashboard();
+
+            const bodyEl = document.getElementById('cart-modal-body');
+            const successIdEl = document.getElementById('success-order-id');
+            const successBoxEl = document.getElementById('order-success-box');
+            const tokenCard = document.getElementById('success-token-card');
+            const tokenNumEl = document.getElementById('success-token-num');
+            const tokenNameEl = document.getElementById('success-token-name');
+            const subtextEl = document.getElementById('success-subtext');
+
+            if (bodyEl) bodyEl.style.display = 'none';
+            if (stall && tokenCard && tokenNumEl) {
+                tokenCard.style.display = 'block';
+                tokenNumEl.textContent = tokenLabel;
+                if (tokenNameEl) tokenNameEl.textContent = customerName ? `👤 ${customerName}` : 'Counter Pickup';
+                if (successIdEl) successIdEl.textContent = `Total: ₹${grandTotal}`;
+                if (subtextEl) subtextEl.textContent = 'Live status menu par dekhase. Order READY thay etle counter par aa Token batavjo.';
+            } else {
+                if (tokenCard) tokenCard.style.display = 'none';
+                if (successIdEl) successIdEl.textContent = `Order #${tokenNum} • ${table} • ₹${grandTotal}`;
+                if (subtextEl) subtextEl.textContent = 'Your food is being prepared. Track live status on menu.';
+            }
+            if (successBoxEl) successBoxEl.style.display = 'flex';
+
+            if (!isQrCustomerMode && currentViewRole === 'owner') {
+                playOrderChime();
+            }
+        } catch (err) {
+            console.error('[DinePlus] Order error:', err);
+            alert('Order send nathi thayo! Internet check karine fari try karo.');
+        } finally {
+            isPlacingOrder = false;
+            if (submitBtn) {
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = prevBtnHtml;
+            }
         }
     };
 
@@ -1362,7 +1529,7 @@ window.deleteMenuItemFromEditor = function () {
     function applyOutletBrandingAndMode() {
         const cid = getActiveId();
         const isDemo = isMainDemo(cid);
-        const isStall = cpSettings.shopMode === 'counter';
+        const isStall = isStallMode();
 
         // 1. Keep URL clean (never auto-inject deleted or default IDs)
         if (!isDemo && !getDeletedIds().includes(cid)) {
@@ -1479,7 +1646,7 @@ window.deleteMenuItemFromEditor = function () {
 
     // --- QR Code Modal (Always encodes exact ?cafe=...&table=...&view=customer) ---
     function getQrTargetLabel() {
-        if (cpSettings.shopMode === 'counter') return 'Counter';
+       if (isStallMode()) return 'Counter';
         const selectEl = document.getElementById('table-select');
         return (selectEl && selectEl.value) ? selectEl.value : 'Table 1';
     }
@@ -2113,7 +2280,8 @@ window.deleteMenuItemFromEditor = function () {
                 <div style="font-size:0.75rem; margin-top:4px;">${today} • ${order.time || ''}</div>
             </div>
             <div class="receipt-divider"></div>
-            <div class="receipt-row"><span>Order: <strong>#${order.id}</strong></span><span><strong>${order.table || 'Table 1'}</strong></span></div>
+           <div class="receipt-row"><span>${order.orderType === 'stall' || order.table === 'Counter' ? `Token: <strong>${order.tokenLabel || `#${String(order.id).padStart(2, '0')}`}</strong>` : `Order: <strong>#${order.id}</strong>`}</span><span><strong>${window.escHtml(order.table || 'Table 1')}</strong></span></div>
+            ${order.customerName ? `<div class="receipt-row"><span>Customer:</span><span><strong>${window.escHtml(order.customerName)}</strong></span></div>` : ''}
             <div class="receipt-divider"></div>
             ${itemsRows}
             <div class="receipt-divider"></div>
@@ -2156,7 +2324,9 @@ window.deleteMenuItemFromEditor = function () {
                 if (digits.length !== 10) return alert('Enter 10-digit mobile number.');
                 const text = [
                     `🧾 *E-Receipt | ${cpSettings.cafeName}*`,
-                    `Order *#${order.id}* (${order.table || 'Table 1'})`,
+                    order.orderType === 'stall' || order.table === 'Counter'
+                        ? `Token *${order.tokenLabel || `#${String(order.id).padStart(2, '0')}`}*${order.customerName ? ` • ${order.customerName}` : ''} (Counter)`
+                        : `Order *#${order.id}* (${order.table || 'Table 1'})`,
                     ``,
                     ...order.items.map(i => `• ${i.qty}x ${i.name} — ₹${i.price * i.qty}`),
                     ``,
@@ -2187,12 +2357,18 @@ window.deleteMenuItemFromEditor = function () {
         const menuGrid = document.getElementById('menu-grid');
         if (!menuGrid || menuGrid.offsetParent === null) return;
 
-        let myIds = [];
-        try { myIds = JSON.parse(localStorage.getItem(`dinepulse_cust_my_orders_${cid}`) || '[]'); } catch (e) {}
+        let myList = [];
+        try { myList = JSON.parse(localStorage.getItem(`dinepulse_cust_my_orders_${cid}`) || '[]'); } catch (e) {}
 
-        const activeOrders = orders.filter(o =>
-            myIds.includes(String(o.id)) && (o.status || '').toLowerCase() !== 'completed'
-        );
+        const activeOrders = orders.filter(o => {
+            if ((o.status || '').toLowerCase() === 'completed') return false;
+            return myList.some(entry => {
+                if (typeof entry === 'string') return entry === String(o.id);
+                if (!entry || typeof entry !== 'object') return false;
+                if (entry.key && o._fbKey) return entry.key === o._fbKey;
+                return entry.id === String(o.id) && (!entry.date || !o.date || entry.date === o.date);
+            });
+        });
 
         let wrap = document.getElementById('cust-live-tracker-wrap');
         if (!activeOrders.length) {
@@ -2210,19 +2386,27 @@ window.deleteMenuItemFromEditor = function () {
         wrap.innerHTML = activeOrders.map(o => {
             const st = (o.status || 'Pending').toLowerCase();
             const step = st === 'ready' ? 3 : (st === 'preparing' ? 2 : 1);
-            const msg = step === 3 ? '🔔 Your order is READY! Serving shortly.' : (step === 2 ? '👨‍🍳 Chef is preparing your order...' : '⏳ Order placed! Waiting for kitchen...');
+            const tok = o.tokenLabel || `#${String(o.id).padStart(2, '0')}`;
+            const isStallOrd = o.orderType === 'stall' || o.table === 'Counter';
+            const cust = o.customerName ? ` • ${window.escHtml(o.customerName)}` : '';
+            const titleTxt = isStallOrd
+                ? `🎫 TOKEN ${tok}${cust}`
+                : `🧾 Order #${o.id} • ${window.escHtml(o.table || 'Table 1')}`;
+            const msg = step === 3
+                ? (isStallOrd ? `🔔 TOKEN ${tok} READY! Counter par thi lai lo.` : '🔔 Your order is READY! Serving shortly.')
+                : (step === 2 ? '👨‍🍳 Order banai rahya chiye...' : '⏳ Order mali gayo che! Kitchen accept kare che...');
             return `
-                <div style="background:#fff; border:1.5px solid #fed7aa; border-radius:14px; padding:12px 14px; margin-bottom:10px; box-shadow:0 6px 18px rgba(234,88,12,0.1);">
-                    <div style="display:flex; justify-content:space-between; align-items:center; font-weight:800; font-size:14px; color:#0f172a;">
-                        <span>🧾 Live Order #${o.id} • ${o.table || 'Table 1'}</span>
-                        <span style="color:#ea580c;">₹${o.total}</span>
+                <div class="${step === 3 ? 'tracker-ready-glow' : ''}" style="background:#fff; border:1.5px solid #fed7aa; border-radius:14px; padding:12px 14px; margin-bottom:10px; box-shadow:0 6px 18px rgba(234,88,12,0.1);">
+                    <div style="display:flex; justify-content:space-between; align-items:center; font-weight:800; font-size:14px; color:#0f172a; gap:8px;">
+                        <span>${titleTxt}</span>
+                        <span style="color:#ea580c; flex-shrink:0;">₹${o.total}</span>
                     </div>
                     <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin:8px 0;">
                         <div style="height:5px; border-radius:99px; background:${step >= 1 ? '#22c55e' : '#e2e8f0'};"></div>
                         <div style="height:5px; border-radius:99px; background:${step >= 2 ? '#22c55e' : '#e2e8f0'};"></div>
                         <div style="height:5px; border-radius:99px; background:${step >= 3 ? '#22c55e' : '#e2e8f0'};"></div>
                     </div>
-                    <div style="font-size:12.5px; font-weight:700; color:#9a3412;">${msg}</div>
+                    <div style="font-size:12.5px; font-weight:700; color:${step === 3 ? '#15803d' : '#9a3412'};">${msg}</div>
                 </div>
             `;
         }).join('');
@@ -2601,6 +2785,7 @@ window.deleteMenuItemFromEditor = function () {
                         <input type="text" id="dp-mc-cur-pass" value="${curPass}" placeholder="Outlet Password" style="flex:1; padding:7px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:12px;">
                         <button type="button" id="dp-mc-save-cur-pass" style="background:#0f172a; color:#fff; border:none; padding:7px 11px; border-radius:8px; font-size:11.5px; font-weight:800; cursor:pointer;">Save Pass</button>
                     </div>
+                    <button type="button" id="dp-mc-clear-orders" style="width:100%; background:#fef2f2; color:#dc2626; border:1px solid #fecaca; padding:8px; border-radius:8px; font-size:12px; font-weight:800; cursor:pointer; margin-top:6px;">🔄 Clear Test Orders & Reset Token #01 (Keep Menu)</button>
                     <button type="button" id="dp-modal-copy-link" style="width:100%; background:#fff; color:#0f172a; border:1px solid #cbd5e1; padding:8px; border-radius:8px; font-size:12px; font-weight:800; cursor:pointer;">📋 Copy Clean Link for ${cid}</button>
                 </div>
 
@@ -2667,10 +2852,25 @@ window.deleteMenuItemFromEditor = function () {
         };
 
         // Copy clean link
-        modal.querySelector('#dp-modal-copy-link').onclick = async () => {
-            const link = `${getCleanBaseUrl()}?cafe=${encodeURIComponent(cid)}`;
-            await navigator.clipboard.writeText(link);
-            modal.querySelector('#dp-modal-copy-link').textContent = '✅ Link Copied!';
+       modal.querySelector('#dp-mc-clear-orders').onclick = async () => {
+            if (!confirm(`Clear all active orders & reset today's token back to #01 for "${cid}"?\n(Client nu menu & settings safe rehse!)`)) return;
+            const todayStr = getTodayISO(0);
+            orders.length = 0;
+            orderCounter = 1;
+            if (db) {
+                await db.ref(`tenants/${cid}/orders`).remove().catch(() => {});
+                await db.ref(`tenants/${cid}/tokenCounters/${todayStr}`).set(0).catch(() => {});
+                await db.ref(`tenants/${cid}/orderCounter`).set(1).catch(() => {});
+            }
+            localStorage.setItem(`dinepulse_pos_data_${cid}`, JSON.stringify({
+                orders: [],
+                orderCounter: 1,
+                savedMenu: menuItems,
+                stockMap: menuItems.reduce((acc, item) => { acc[item.id] = item.stock; return acc; }, {})
+            }));
+            window.renderOwnerDashboard('All');
+            alert('✅ Test orders clear thai gaya! Next order Token #01 thi chalu thase.');
+            modal.remove();
         };
 
         // Create New Client
@@ -2785,7 +2985,6 @@ window.deleteMenuItemFromEditor = function () {
                 .auth-card { width: 100%; max-width: 390px; background: #ffffff; border-radius: 20px; padding: 26px 22px; box-shadow: 0 24px 48px rgba(0,0,0,0.4); }
                 .auth-brand { text-align: center; margin-bottom: 16px; }
                 .auth-brand-icon { width: 52px; height: 52px; background: linear-gradient(135deg, #f59e0b, #ea580c); color: #fff; border-radius: 14px; display: inline-flex; align-items: center; justify-content: center; font-size: 1.4rem; margin-bottom: 8px; }
-                .auth-tabs { display: grid; grid-template-columns: 1fr 1fr; background: #f1f5f9; padding: 4px; border-radius: 10px; margin-bottom: 14px; }
                 .auth-tab { border: none; background: transparent; padding: 8px; border-radius: 8px; font-size: 0.82rem; font-weight: 700; color: #64748b; cursor: pointer; }
                 .auth-tab.active { background: #fff; color: #0f172a; box-shadow: 0 2px 6px rgba(15,23,42,0.08); }
                 .auth-field { margin-bottom: 11px; }
@@ -2844,26 +3043,6 @@ window.deleteMenuItemFromEditor = function () {
                     <button type="button" onclick="submitForgotPassword()" style="width:100%; background:#0f172a; color:#fff; border:none; padding:9px; border-radius:8px; font-size:12.5px; font-weight:800; cursor:pointer; margin-bottom:6px;">Verify & Update Password</button>
                     <a href="https://wa.me/${SUPPORT_PHONE}?text=Hello%20Klyntra%20Support%2C%20please%20reset%20my%20DinePlus%20POS%20password." target="_blank" style="display:block; text-align:center; font-size:11.5px; font-weight:800; color:#16a34a; text-decoration:none;">Reset via Klyntra WhatsApp →</a>
                 </div>
-
-                <form id="cafe-register-form" style="display:none;" onsubmit="handleCafeRegister(event)">
-                    <div class="auth-field">
-                        <label>Cafe / Outlet Name</label>
-                        <input type="text" id="reg-cafe-name" placeholder="e.g. Chai & Chill Cafe" required>
-                    </div>
-                    <div class="auth-field">
-                        <label>Create Unique Cafe ID (No spaces)</label>
-                        <input type="text" id="reg-cafe-id" placeholder="e.g. chaichill" required>
-                    </div>
-                    <div class="auth-field">
-                        <label>Registered Phone / WhatsApp No.</label>
-                        <input type="tel" id="reg-cafe-phone" placeholder="e.g. 9876543210" required>
-                    </div>
-                    <div class="auth-field">
-                        <label>Create Password</label>
-                        <input type="password" id="reg-cafe-pass" placeholder="Set password" required>
-                    </div>
-                    <button type="submit" class="auth-submit-btn"><i class="fa-solid fa-plus"></i> Create Outlet & Launch POS</button>
-                </form>
             </div>
         `;
     }
@@ -2946,31 +3125,8 @@ window.deleteMenuItemFromEditor = function () {
     };
 
     window.handleCafeRegister = function (e) {
-        e.preventDefault();
-        const name = document.getElementById('reg-cafe-name').value.trim();
-        const id = slugifyCafeName(document.getElementById('reg-cafe-id').value);
-        const phone = document.getElementById('reg-cafe-phone').value.trim();
-        const pass = document.getElementById('reg-cafe-pass').value.trim();
-        const errBox = document.getElementById('auth-error-box');
-
-        if (!id || id.length < 3 || getDeletedIds().includes(id)) {
-            errBox.textContent = 'Choose a valid unique Cafe ID (min 3 characters).';
-            errBox.style.display = 'block';
-            return;
-        }
-
-        const accounts = getCafeAccounts();
-        if (accounts[id]) {
-            errBox.textContent = 'This Cafe ID already exists! Choose another ID.';
-            errBox.style.display = 'block';
-            return;
-        }
-
-        saveAccountEverywhere(id, { cafeName: name, password: pass, phone: phone });
-        activeCafeId = id;
-        sessionStorage.setItem(SESSION_KEY, id);
-        document.getElementById('cafe-auth-overlay')?.classList.add('hidden');
-        loadTenantState(id);
+        if (e && e.preventDefault) e.preventDefault();
+        alert('Public registration bandh che. New Outlet ID mate Klyntra Technologies no contact karo.');
     };
 
     window.logoutCafeAccount = function () {
@@ -2998,12 +3154,6 @@ window.deleteMenuItemFromEditor = function () {
 
         // Sync accounts & deleted list from Firebase in background
         if (db) {
-            db.ref('cafeAccounts').on('value', snap => {
-                if (snap.exists()) {
-                    const merged = Object.assign({}, getCafeAccounts(), snap.val());
-                    localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(merged));
-                }
-            });
             db.ref('klyntra_deleted_tenants').once('value').then(snap => {
                 if (snap.exists()) {
                     const cloudDel = Object.keys(snap.val() || {});
@@ -3046,7 +3196,10 @@ window.deleteMenuItemFromEditor = function () {
                 }
             });
 
-            if (qrTableParam) {
+            if (isStallMode()) {
+                const selectEl = document.getElementById('table-select');
+                if (selectEl) selectEl.value = 'Counter';
+            } else if (qrTableParam) {
                 const selectEl = document.getElementById('table-select');
                 const triggerSpan = document.getElementById('selected-table-text');
                 if (selectEl) selectEl.value = qrTableParam;
