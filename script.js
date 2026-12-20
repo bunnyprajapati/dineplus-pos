@@ -17,13 +17,16 @@ function switchTab(viewId, clickedBtn) {
     });
     if (clickedBtn) clickedBtn.classList.add('active');
 
-    if (viewId === 'owner-view' && typeof window.renderOwnerDashboard === 'function') {
+    if (viewId === 'customer-view' && typeof window.renderCustomerLiveTracker === 'function') {
+        window.renderCustomerLiveTracker();
+    } else if (viewId === 'owner-view' && typeof window.renderOwnerDashboard === 'function') {
         window.renderOwnerDashboard();
     } else if (viewId === 'inventory-view' && typeof window.renderInventory === 'function') {
         window.renderInventory();
     } else if (viewId === 'expenses-view' && typeof window.renderExpensesView === 'function') {
         window.renderExpensesView();
     }
+    if (typeof updateFloatingCart === 'function') updateFloatingCart();
 }
 
 // --- 2. Custom Table Dropdown Logic ---
@@ -76,33 +79,75 @@ var orderCounter = orderCounter || 1;
 var currentOrderFilter = 'All';
 
 // --- 4. Customer Menu Rendering & Cart Actions ---
+function renderItemIconHtml(icon, category) {
+    const val = String(icon || '').trim();
+    if (/^(https?:\/\/|data:image\/)/i.test(val)) {
+        return `<img src="${val}" alt="" class="dp-item-img">`;
+    }
+    if (val.startsWith('fa-')) {
+        return `<i class="fa-solid ${val}"></i>`;
+    }
+    if (val) {
+        return `<span class="dp-item-emoji">${val}</span>`;
+    }
+    const cat = String(category || '').toLowerCase();
+    if (cat.includes('dabeli')) return `<span class="dp-item-emoji">🍔</span>`;
+    if (cat.includes('rotlo')) return `<span class="dp-item-emoji">🍲</span>`;
+    if (cat.includes('maggi') || cat.includes('noodle')) return `<span class="dp-item-emoji">🍜</span>`;
+    return `<i class="fa-solid fa-utensils"></i>`;
+}
+
+function syncDynamicCategoryTabs() {
+    const catBar = document.querySelector('.category-tabs, .menu-categories');
+    if (!catBar) return;
+
+    const hasOffers = menuItems.some(m => m.category === 'Offers & Combos' || m.offerTag);
+    const uniqueCats = [];
+    menuItems.forEach(m => {
+        const c = String(m.category || '').trim();
+        if (c && c !== 'Offers & Combos' && !uniqueCats.includes(c)) {
+            uniqueCats.push(c);
+        }
+    });
+
+    const tabs = ['All'];
+    if (hasOffers) tabs.push('Offers & Combos');
+    tabs.push(...uniqueCats);
+
+    // Jo active category nava outlet na menu ma na hoy to All par reset
+    if (currentCategory && !tabs.some(t => t.toLowerCase() === currentCategory.toLowerCase())) {
+        currentCategory = 'All';
+    }
+
+    const sig = tabs.join('|');
+    if (catBar.dataset.dpCats !== sig) {
+        catBar.dataset.dpCats = sig;
+        catBar.innerHTML = '';
+        tabs.forEach(cat => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'cat-btn';
+            btn.dataset.cat = cat;
+            btn.textContent = cat === 'Offers & Combos' ? '🔥 Offers & Combos' : cat;
+            btn.addEventListener('click', () => filterItems(cat, btn));
+            catBar.appendChild(btn);
+        });
+    }
+
+    catBar.querySelectorAll('.cat-btn').forEach(btn => {
+        const btnCat = btn.dataset.cat || btn.textContent.trim();
+        btn.classList.toggle('active', btnCat.toLowerCase() === (currentCategory || 'All').toLowerCase());
+    });
+}
+
 function renderMenu(selectedCategory = currentCategory) {
     currentCategory = selectedCategory;
     const grid = document.getElementById('menu-grid');
     if (!grid) return;
 
     // Ensure "Offers & Combos" filter tab appears automatically when offers exist
-    const hasOffers = menuItems.some(m => m.category === 'Offers & Combos' || m.offerTag);
-    const catBar = document.querySelector('.category-tabs, .menu-categories');
-    if (catBar) {
-        const existingOfferBtn = catBar.querySelector('[data-offer-tab="1"]');
-        if (hasOffers && !existingOfferBtn) {
-            const allBtn = Array.from(catBar.querySelectorAll('button')).find(b => b.textContent.trim() === 'All');
-            if (allBtn) {
-                const offerTab = document.createElement('button');
-                offerTab.type = 'button';
-                offerTab.className = allBtn.className.replace('active', '').trim();
-                offerTab.setAttribute('data-offer-tab', '1');
-                offerTab.innerHTML = `🔥 Offers & Combos`;
-                offerTab.onclick = function () {
-                    catBar.querySelectorAll('button').forEach(b => b.classList.remove('active'));
-                    offerTab.classList.add('active');
-                    renderMenu('Offers & Combos');
-                };
-                allBtn.insertAdjacentElement('afterend', offerTab);
-            }
-        }
-    }
+   syncDynamicCategoryTabs();
+    selectedCategory = currentCategory;
 
     const filtered = (!selectedCategory || selectedCategory.toLowerCase() === 'all')
         ? menuItems
@@ -142,10 +187,10 @@ function renderMenu(selectedCategory = currentCategory) {
             : '';
 
         return `
-        <div class="menu-card ${isOut ? 'sold-out' : ''}">
+        <div class="menu-card ${isOut ? 'sold-out' : ''}" data-item-id="${item.id}">
             <div class="card-top">
                 <div class="item-icon-box">
-                    <i class="fa-solid ${item.icon || 'fa-utensils'}"></i>
+                    ${renderItemIconHtml(item.icon, item.category)}
                 </div>
                 <div class="item-details">
                     ${offerBadgeHTML}
@@ -196,9 +241,79 @@ function filterItems(arg1, arg2) {
     renderMenu(category);
 }
 
+function refreshSingleMenuCard(id) {
+    const card = document.querySelector(`.menu-card[data-item-id="${id}"]`);
+    const item = menuItems.find(m => m.id == id);
+    if (!card || !item) return;
+
+    const bottom = card.querySelector('.card-bottom');
+    if (!bottom) return;
+
+    const stock = item.stock !== undefined ? Number(item.stock) : 15;
+    const isOut = stock <= 0;
+    const qty = cart[item.id] || 0;
+    const oldCtrl = bottom.querySelector('.add-btn, .qty-control, .sold-out-btn');
+
+    // Qty 1 -> 2 -> 3 ma khali number badal (pill flash pan nahi thay!)
+    if (!isOut && qty > 0 && oldCtrl && oldCtrl.classList.contains('qty-control')) {
+        const cnt = oldCtrl.querySelector('.qty-count');
+        if (cnt) cnt.textContent = qty;
+        return;
+    }
+
+    let nextHtml = '';
+    if (isOut) {
+        nextHtml = `<button class="sold-out-btn" disabled>Sold Out</button>`;
+    } else if (qty === 0) {
+        nextHtml = `<button class="add-btn" onclick="addToCart(${item.id})">+ ADD</button>`;
+    } else {
+        nextHtml = `<div class="qty-control">
+            <button class="qty-btn" onclick="updateQty(${item.id}, -1)">-</button>
+            <span class="qty-count">${qty}</span>
+            <button class="qty-btn" onclick="updateQty(${item.id}, 1)">+</button>
+        </div>`;
+    }
+    if (oldCtrl) oldCtrl.outerHTML = nextHtml;
+}
+
+function refreshSingleMenuCard(id) {
+    const card = document.querySelector(`.menu-card[data-item-id="${id}"]`);
+    const item = menuItems.find(m => m.id == id);
+    if (!card || !item) return;
+
+    const bottom = card.querySelector('.card-bottom');
+    if (!bottom) return;
+
+    const stock = item.stock !== undefined ? Number(item.stock) : 15;
+    const isOut = stock <= 0;
+    const qty = cart[item.id] || 0;
+    const oldCtrl = bottom.querySelector('.add-btn, .qty-control, .sold-out-btn');
+
+    // Qty 1 -> 2 -> 3 ma khali number badal (pill flash pan nahi thay!)
+    if (!isOut && qty > 0 && oldCtrl && oldCtrl.classList.contains('qty-control')) {
+        const cnt = oldCtrl.querySelector('.qty-count');
+        if (cnt) cnt.textContent = qty;
+        return;
+    }
+
+    let nextHtml = '';
+    if (isOut) {
+        nextHtml = `<button class="sold-out-btn" disabled>Sold Out</button>`;
+    } else if (qty === 0) {
+        nextHtml = `<button class="add-btn" onclick="addToCart(${item.id})">+ ADD</button>`;
+    } else {
+        nextHtml = `<div class="qty-control">
+            <button class="qty-btn" onclick="updateQty(${item.id}, -1)">-</button>
+            <span class="qty-count">${qty}</span>
+            <button class="qty-btn" onclick="updateQty(${item.id}, 1)">+</button>
+        </div>`;
+    }
+    if (oldCtrl) oldCtrl.outerHTML = nextHtml;
+}
+
 function addToCart(id) {
     cart[id] = 1;
-    renderMenu();
+    refreshSingleMenuCard(id);
     updateFloatingCart();
 }
 
@@ -206,7 +321,7 @@ function updateQty(id, change) {
     if (!cart[id]) return;
     cart[id] += change;
     if (cart[id] <= 0) delete cart[id];
-    renderMenu();
+    refreshSingleMenuCard(id);
     updateFloatingCart();
 }
 
@@ -227,12 +342,15 @@ function updateFloatingCart() {
         }
     }
 
-    if (totalItems > 0) {
+    const onCustomerTab = document.getElementById('customer-view')?.classList.contains('active');
+    if (totalItems > 0 && onCustomerTab) {
         if (countEl) countEl.textContent = `${totalItems} ${totalItems === 1 ? 'Item' : 'Items'} Added`;
         if (totalEl) totalEl.textContent = `₹${totalPrice}`;
         bar.classList.add('show');
+        document.body.classList.add('dp-cart-open');
     } else {
         bar.classList.remove('show');
+        document.body.classList.remove('dp-cart-open');
     }
 }
 
@@ -280,8 +398,8 @@ window.renderCartItems = function () {
         return;
     }
 
-    const gst = Math.round(subtotal * 0.05);
-    const grandTotal = subtotal + gst;
+    const gst = 0;
+    const grandTotal = subtotal;
 
     if (listEl) listEl.innerHTML = html;
     if (document.getElementById('bill-subtotal')) document.getElementById('bill-subtotal').textContent = `₹${subtotal}`;
@@ -448,26 +566,36 @@ window.renderOwnerDashboard = function (filterStatus = currentOrderFilter) {
     if (typeof window.savePosData === 'function') window.savePosData();
 };
 
-window.updateOrderStatus = function (orderId, nextStatus) {
-    const order = orders.find(o => o.id === orderId);
-    if (order) {
-        order.status = nextStatus;
-        if (typeof window.patchOrderInCloud === 'function') {
-            window.patchOrderInCloud(order, { status: nextStatus });
-        }
-        window.renderOwnerDashboard();
+function findOrderByRef(ref) {
+    const s = String(ref);
+    return orders.find(o => o._fbKey && String(o._fbKey) === s) ||
+           orders.find(o => String(o.id) === s) || null;
+}
+
+window.updateOrderStatus = function (orderRef, nextStatus) {
+    const order = findOrderByRef(orderRef);
+    if (!order) return;
+    order.status = nextStatus;
+    if (typeof window.patchOrderInCloud === 'function') {
+        window.patchOrderInCloud(order, { status: nextStatus });
+    }
+    window.renderOwnerDashboard();
+    if (typeof window.renderCustomerLiveTracker === 'function') {
+        window.renderCustomerLiveTracker();
     }
 };
 
-window.completeOrderWithPayment = function (orderId, method) {
-    const order = orders.find(o => o.id === orderId);
-    if (order) {
-        order.status = 'Completed';
-        order.paymentMethod = method;
-        if (typeof window.patchOrderInCloud === 'function') {
-            window.patchOrderInCloud(order, { status: 'Completed', paymentMethod: method });
-        }
-        window.renderOwnerDashboard();
+window.completeOrderWithPayment = function (orderRef, method) {
+    const order = findOrderByRef(orderRef);
+    if (!order) return;
+    order.status = 'Completed';
+    order.paymentMethod = method;
+    if (typeof window.patchOrderInCloud === 'function') {
+        window.patchOrderInCloud(order, { status: 'Completed', paymentMethod: method });
+    }
+    window.renderOwnerDashboard();
+    if (typeof window.renderCustomerLiveTracker === 'function') {
+        window.renderCustomerLiveTracker();
     }
 };
 
@@ -511,7 +639,10 @@ window.addNewMenuItem = function () {
         "Sandwiches & Fries": "fa-burger",
         "Pizza": "fa-pizza-slice",
         "Desserts": "fa-cake-candles",
-        "Offers & Combos": "fa-fire"
+        "Offers & Combos": "fa-fire",
+        "Dabeli": "🍔",
+        "Vagharelo Rotlo": "🍲",
+        "Maggi Masala": "🍜"
     };
 
     const newId = menuItems.length > 0 ? Math.max(...menuItems.map(i => Number(i.id) || 0)) + 1 : 1;
@@ -522,7 +653,7 @@ window.addNewMenuItem = function () {
         price: price,
         stock: stock >= 0 ? stock : 10,
         desc: "Freshly added cafe special item",
-        icon: iconMap[category] || "fa-utensils"
+        icon: iconMap[category] || "🍽️"
     });
 
     nameEl.value = '';
@@ -707,6 +838,15 @@ window.openItemEditor = function (itemId = null) {
                             <input type="text" id="ie-desc" placeholder="e.g. 1 Cold Coffee + 1 Fries">
                         </div>
                     </div>
+                    <div class="ie-field">
+                        <label>Dish Icon (Emoji, fa- icon, or Image URL)</label>
+                        <input type="text" id="ie-icon" placeholder="e.g. 🍔 or 🍜 or https://...">
+                        <div class="ie-icon-picker" id="ie-icon-picker">
+                            ${['🍔','🔥','🧀','🧈','🍞','🧺','🌶️','🍲','🥣','🍜','🥗','☕','🍕','🍰','🍽️']
+                                .map(em => `<button type="button" class="ie-icon-chip" onclick="pickEditorIcon('${em}')">${em}</button>`)
+                                .join('')}
+                        </div>
+                    </div>
                     <div class="ie-actions">
                         <button type="button" id="ie-delete-btn" class="ie-del-btn" onclick="deleteMenuItemFromEditor()">
                             <i class="fa-solid fa-trash"></i> Delete
@@ -735,6 +875,15 @@ window.openItemEditor = function (itemId = null) {
         opt.textContent = item.category;
         catSelect.appendChild(opt);
     }
+    menuItems.forEach(m => {
+        if (m.category && !Array.from(catSelect.options).some(o => o.value === m.category)) {
+            const opt = document.createElement('option');
+            opt.value = m.category;
+            opt.textContent = m.category;
+            catSelect.appendChild(opt);
+        }
+    });
+
     catSelect.value = item ? item.category : 'Offers & Combos';
 
     document.getElementById('ie-offer-tag').value = item ? (item.offerTag || '') : 'COMBO DEAL';
@@ -742,6 +891,9 @@ window.openItemEditor = function (itemId = null) {
     document.getElementById('ie-mrp').value = item && item.originalPrice ? item.originalPrice : '';
     document.getElementById('ie-stock').value = item ? item.stock : 15;
     document.getElementById('ie-desc').value = item ? (item.desc || '') : '';
+    const iconInp = document.getElementById('ie-icon');
+    if (iconInp) iconInp.value = item ? (item.icon || '') : '🍽️';
+    if (typeof window.highlightEditorIcon === 'function') window.highlightEditorIcon();
     document.getElementById('ie-delete-btn').style.display = isEdit ? 'inline-block' : 'none';
 
     overlay.classList.add('open');
@@ -750,6 +902,18 @@ window.openItemEditor = function (itemId = null) {
 window.stepEditorPrice = function (delta) {
     const inp = document.getElementById('ie-price');
     if (inp) inp.value = Math.max(5, (Number(inp.value) || 0) + delta);
+};
+window.pickEditorIcon = function (em) {
+    const inp = document.getElementById('ie-icon');
+    if (inp) inp.value = em;
+    window.highlightEditorIcon();
+};
+
+window.highlightEditorIcon = function () {
+    const val = (document.getElementById('ie-icon')?.value || '').trim();
+    document.querySelectorAll('#ie-icon-picker .ie-icon-chip').forEach(ch => {
+        ch.classList.toggle('active', ch.textContent.trim() === val);
+    });
 };
 
 window.closeItemEditor = function () {
@@ -767,6 +931,7 @@ window.saveItemEditorForm = function (e) {
     const mrp = Number(document.getElementById('ie-mrp').value) || 0;
     const stock = Number(document.getElementById('ie-stock').value);
     const desc = document.getElementById('ie-desc').value.trim();
+    const icon = (document.getElementById('ie-icon')?.value || '').trim() || '🍽️';
 
     if (idVal) {
         const existing = menuItems.find(m => String(m.id) === String(idVal));
@@ -778,6 +943,7 @@ window.saveItemEditorForm = function (e) {
             existing.originalPrice = mrp > price ? mrp : 0;
             existing.stock = stock;
             existing.desc = desc;
+            existing.icon = icon;
         }
     } else {
         const newId = menuItems.reduce((max, m) => Math.max(max, Number(m.id) || 0), 0) + 1;
@@ -790,7 +956,7 @@ window.saveItemEditorForm = function (e) {
             originalPrice: mrp > price ? mrp : 0,
             stock: stock,
             desc: desc || 'Special cafe combo offer',
-            icon: 'fa-fire'
+            icon: 'icon'
         });
     }
 
@@ -886,18 +1052,11 @@ window.deleteMenuItemFromEditor = function () {
 
     // Sanitize startup URL so clean root & ?admin=klyntra never auto-inject stale ?cafe=
     const urlParams = new URLSearchParams(window.location.search);
+    const rawUrlCafe = (urlParams.get('cafe') || '').toLowerCase().trim();
     if (urlParams.get('admin') === MASTER_ADMIN_KEY) {
         sessionStorage.setItem('dp_klyntra_admin_session', '1');
-    }
-
-    const rawUrlCafe = (urlParams.get('cafe') || '').toLowerCase().trim();
-    if (rawUrlCafe && getDeletedIds().includes(rawUrlCafe)) {
-        const clean = new URL(window.location.href);
-        clean.searchParams.delete('cafe');
-        window.history.replaceState({}, '', clean.toString());
-        sessionStorage.removeItem(SESSION_KEY);
     } else if (!rawUrlCafe) {
-        sessionStorage.removeItem(SESSION_KEY);
+        sessionStorage.removeItem('dp_klyntra_admin_session');
     }
     localStorage.removeItem(SESSION_KEY);
 
@@ -938,8 +1097,8 @@ window.deleteMenuItemFromEditor = function () {
         shopMode: 'table',
         soundEnabled: true,
         resetHour: 0,
-        fssai: '10726001000458',
-        gstin: '24AAFCK4821M1Z9',
+        fssai: '',
+        gstin: '',
         waApiUrl: '',
         cafeLogo: ''
     };
@@ -1168,10 +1327,30 @@ window.deleteMenuItemFromEditor = function () {
           .sort((a, b) => (Number(b.createdAt) || b.id) - (Number(a.createdAt) || a.id));
     }
 
-    window.patchOrderInCloud = function (order, fields) {
+   window.patchOrderInCloud = function (order, fields) {
         const cid = getActiveId();
-        if (db && order && order._fbKey) {
-            db.ref(`tenants/${cid}/orders/${order._fbKey}`).update(fields).catch(() => {});
+        if (db && order) {
+            if (order._fbKey) {
+                db.ref(`tenants/${cid}/orders/${order._fbKey}`).update(fields).catch(err => {
+                    console.error('[DinePlus] Cloud order update failed:', err);
+                    if (typeof window.showDpToast === 'function') {
+                        window.showDpToast('Status sync error — internet check karo');
+                    }
+                });
+            } else {
+                db.ref(`tenants/${cid}/orders`).once('value').then(snap => {
+                    const val = snap.val();
+                    if (!val) return;
+                    const match = Object.entries(val).find(([, v]) =>
+                        v && Number(v.tokenNumber || v.id) === Number(order.id) &&
+                        (!order.createdAt || !v.createdAt || Number(v.createdAt) === Number(order.createdAt))
+                    );
+                    if (match) {
+                        order._fbKey = match[0];
+                        db.ref(`tenants/${cid}/orders/${match[0]}`).update(fields).catch(() => {});
+                    }
+                }).catch(() => {});
+            }
         }
         try {
             localStorage.setItem(`dinepulse_pos_data_${cid}`, JSON.stringify({
@@ -1267,15 +1446,16 @@ window.deleteMenuItemFromEditor = function () {
                     data.menuItems.forEach(it => menuItems.push(it));
                 }
 
-                // 4. Expenses & Raw Materials
-                if (data.expenses) {
-                    expensesList = Array.isArray(data.expenses) ? data.expenses.filter(Boolean) : Object.values(data.expenses).filter(Boolean);
-                    localStorage.setItem(`dinepulse_expenses_${cid}`, JSON.stringify(expensesList));
-                }
-                if (data.rawMaterials) {
-                    rawMaterialsList = Array.isArray(data.rawMaterials) ? data.rawMaterials.filter(Boolean) : Object.values(data.rawMaterials).filter(Boolean);
-                    localStorage.setItem(`dinepulse_raw_${cid}`, JSON.stringify(rawMaterialsList));
-                }
+               // 4. Expenses & Raw Materials (empty/deleted Firebase node pan clean reset thay)
+                expensesList = data.expenses
+                    ? (Array.isArray(data.expenses) ? data.expenses.filter(Boolean) : Object.values(data.expenses).filter(Boolean))
+                    : [];
+                localStorage.setItem(`dinepulse_expenses_${cid}`, JSON.stringify(expensesList));
+
+                rawMaterialsList = data.rawMaterials
+                    ? (Array.isArray(data.rawMaterials) ? data.rawMaterials.filter(Boolean) : Object.values(data.rawMaterials).filter(Boolean))
+                    : [];
+                localStorage.setItem(`dinepulse_raw_${cid}`, JSON.stringify(rawMaterialsList));
 
                 // 5. Subscription Check
                 if (data.subscription) {
@@ -1406,8 +1586,8 @@ window.deleteMenuItemFromEditor = function () {
                 }
             }
 
-            const gst = Math.round(subtotal * 0.05);
-            const grandTotal = subtotal + gst;
+            const gst = 0;
+            const grandTotal = subtotal;
 
             // Atomic daily token number (2 customers ek sathe order kare to pan #01 ane #02 alag j!)
             let tokenNum = orders.reduce((m, o) => Math.max(m, Number(o.tokenNumber || o.id) || 0), 0) + 1;
@@ -1530,6 +1710,7 @@ window.deleteMenuItemFromEditor = function () {
         const cid = getActiveId();
         const isDemo = isMainDemo(cid);
         const isStall = isStallMode();
+        
 
         // 1. Keep URL clean (never auto-inject deleted or default IDs)
         if (!isDemo && !getDeletedIds().includes(cid)) {
@@ -1614,6 +1795,7 @@ window.deleteMenuItemFromEditor = function () {
                         const tName = `Table ${i}`;
                         html += `<div class="custom-option ${i === 1 ? 'active' : ''}" onclick="selectTable('${tName}', this)"><span><i class="fa-solid fa-chair"></i> ${tName}</span><i class="fa-solid fa-check check-icon"></i></div>`;
                     }
+                    html += `<div class="custom-option" data-dp-parcel="1" onclick="selectTable('Takeaway (Parcel)', this)"><span><i class="fa-solid fa-bag-shopping"></i> Takeaway / Parcel</span><i class="fa-solid fa-check check-icon"></i></div>`;
                     optionsBox.innerHTML = html;
                 }
             }
@@ -2270,6 +2452,11 @@ window.deleteMenuItemFromEditor = function () {
             document.getElementById('receipt-modal-title').textContent = `Bill #${order.id} • ${order.table || 'Table 1'}`;
         }
 
+        const docBadge = document.getElementById('receipt-doc-badge');
+        if (docBadge) {
+            docBadge.textContent = (cpSettings.gstin && cpSettings.gstin.trim()) ? 'TAX INVOICE' : 'BILL RECEIPT';
+        }
+
         paper.innerHTML = `
             <div class="receipt-center">
                 <h4>${cpSettings.cafeName.toUpperCase()}</h4>
@@ -2286,7 +2473,8 @@ window.deleteMenuItemFromEditor = function () {
             ${itemsRows}
             <div class="receipt-divider"></div>
             <div class="receipt-row"><span>Subtotal</span><span>₹${subtotal}</span></div>
-            <div class="receipt-row"><span>GST (5%)</span><span>₹${gst}</span></div>
+            ${gst > 0 ? `<div class="receipt-row"><span>GST (5%)</span><span>₹${gst}</span></div>` : ''}
+            ${(gst === 0 && cpSettings.gstin && cpSettings.gstin.trim()) ? `<div style="font-size:0.7rem; color:#64748b; text-align:right;">(Incl. of GST)</div>` : ''}
             <div class="receipt-divider"></div>
             <div class="receipt-row bold"><span>GRAND TOTAL</span><span>₹${order.total}</span></div>
             <div class="receipt-divider"></div>
@@ -2355,7 +2543,7 @@ window.deleteMenuItemFromEditor = function () {
     window.renderCustomerLiveTracker = function () {
         const cid = getActiveId();
         const menuGrid = document.getElementById('menu-grid');
-        if (!menuGrid || menuGrid.offsetParent === null) return;
+        if (!menuGrid) return;
 
         let myList = [];
         try { myList = JSON.parse(localStorage.getItem(`dinepulse_cust_my_orders_${cid}`) || '[]'); } catch (e) {}
@@ -2540,6 +2728,7 @@ window.deleteMenuItemFromEditor = function () {
             <button type="button" class="owner-dd-item danger" onclick="closeOwnerDropdown(); resetDashboard();">
                 <span><i class="fa-solid fa-trash-can"></i> ${isDemo ? 'Reset All Demo Data' : 'Reset All Store Data'}</span>
             </button>
+           ${isKlyntraAdmin() ? `<button type="button" class="owner-dd-item" onclick="closeOwnerDropdown(); window.openKlyntraHQ && window.openKlyntraHQ();"><span><i class="fa-solid fa-bolt" style="color:#f59e0b;"></i> Klyntra Master HQ</span></button>` : ''}
             <button type="button" class="owner-dd-item danger" onclick="closeOwnerDropdown(); logoutCafeAccount();">
                 <span><i class="fa-solid fa-right-from-bracket"></i> Switch Cafe / Logout</span>
             </button>
@@ -2659,21 +2848,67 @@ window.deleteMenuItemFromEditor = function () {
         renderOwnerDropdown();
     };
 
-    window.resetDashboard = function () {
+    window.resetDashboard = async function () {
         const cid = getActiveId();
-        orders.length = 0;
-        orderCounter = 1;
-        expensesList = [];
-        rawMaterialsList = [];
-        menuItems.length = 0;
-        defaultMenuSeed.forEach(item => menuItems.push(Object.assign({}, item)));
-        isPosActive = true;
-        window.savePosData();
+        const isDemo = isMainDemo(cid);
+        const label = isDemo
+            ? 'all DEMO orders, revenue, expenses & tokens'
+            : `ALL data (orders, revenue, expenses, menu & tokens) for "${cid}"`;
+        if (!confirm(`Reset ${label}?\n\nRevenue ₹0 ane Token #01 thi fresh start thase.`)) return;
+
+        const todayStr = getTodayISO(0);
+        isApplyingRemote = true;
+        try {
+            orders.length = 0;
+            orderCounter = 1;
+            cart = {};
+            expensesList = [];
+            rawMaterialsList = [];
+            menuItems.length = 0;
+            defaultMenuSeed.forEach(item => menuItems.push(Object.assign({}, item)));
+            isPosActive = true;
+
+            localStorage.setItem(`dinepulse_biz_date_${cid}`, todayStr);
+            localStorage.setItem(`dinepulse_pos_data_${cid}`, JSON.stringify({
+                orders: [],
+                orderCounter: 1,
+                savedMenu: menuItems,
+                stockMap: menuItems.reduce((acc, item) => { acc[item.id] = item.stock; return acc; }, {})
+            }));
+            localStorage.setItem(`dinepulse_expenses_${cid}`, '[]');
+            localStorage.setItem(`dinepulse_raw_${cid}`, '[]');
+            localStorage.removeItem(`dinepulse_sales_archive_${cid}`);
+            localStorage.removeItem(`dinepulse_cust_my_orders_${cid}`);
+
+            if (db) {
+                await db.ref(`tenants/${cid}`).update({
+                    orders: null,
+                    orderCounter: 1,
+                    menuItems: menuItems,
+                    expenses: null,
+                    rawMaterials: null,
+                    salesArchive: null,
+                    tokenCounters: null,
+                    businessDate: todayStr,
+                    updatedAt: Date.now()
+                });
+                await db.ref(`tenants/${cid}/tokenCounters/${todayStr}`).set(0);
+            }
+        } catch (err) {
+            console.error('[DinePlus] Reset error:', err);
+            alert('Reset cloud sync ma error aavyo! Internet check karine fari try karo.');
+            return;
+        } finally {
+            isApplyingRemote = false;
+        }
+
+        updateFloatingCart();
         renderMenu('All');
         window.renderInventory();
         window.renderOwnerDashboard('All');
         if (typeof window.renderExpensesView === 'function') window.renderExpensesView();
-        alert('Store Data Reset Done! ₹0 Revenue ane Order #1 thi ready che.');
+        if (typeof window.renderCustomerLiveTracker === 'function') window.renderCustomerLiveTracker();
+        alert('Store Data Reset Done! ₹0 Revenue ane Token #01 thi ready che.');
     };
 
     window.openAppIconGuideModal = function () {
@@ -2742,81 +2977,221 @@ window.deleteMenuItemFromEditor = function () {
         }
     }
 
-    function openKlyntraSuperModal() {
+    function closeKlyntraSuperModal() {
+        const el = document.getElementById('dp-klyntra-super-modal');
+        if (!el || el.classList.contains('is-closing')) return;
+        el.classList.add('is-closing');
+        setTimeout(() => el.remove(), 190);
+    }
+
+    function openKlyntraSuperModal(initialTab = 'active') {
         const existing = document.getElementById('dp-klyntra-super-modal');
-        if (existing) { existing.remove(); return; }
+        if (existing) {
+            closeKlyntraSuperModal();
+            return;
+        }
+
+        const esc = window.escHtml || (s => String(s || '').replace(/[&<>"']/g, ch => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[ch])));
 
         const cid = getActiveId();
+        const isDemo = isMainDemo(cid);
         const curPass = localStorage.getItem(`dinepulse_pwd_${cid}`) || (getCafeAccounts()[cid]?.password) || '';
         const isStall = cpSettings.shopMode === 'counter';
 
         const modal = document.createElement('div');
         modal.id = 'dp-klyntra-super-modal';
-        modal.style.cssText = 'position:fixed; inset:0; background:rgba(15,23,42,0.82); z-index:2147483647; display:flex; align-items:center; justify-content:center; padding:14px; backdrop-filter:blur(4px);';
-        modal.onclick = e => { if (e.target === modal) modal.remove(); };
+        modal.className = 'dp-hq-overlay';
+        modal.onclick = e => { if (e.target === modal) closeKlyntraSuperModal(); };
 
         modal.innerHTML = `
-            <div style="background:#ffffff; width:100%; max-width:410px; max-height:88vh; overflow-y:auto; border-radius:20px; padding:20px 18px; box-shadow:0 25px 60px rgba(0,0,0,0.5);">
-                <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:14px;">
-                    <div style="display:flex; align-items:center; gap:8px;">
-                        <span style="background:#0f172a; color:#38bdf8; width:32px; height:32px; border-radius:10px; display:inline-flex; align-items:center; justify-content:center;">👑</span>
-                        <div>
-                            <div style="font-size:1rem; font-weight:900; color:#0f172a;">Klyntra Master Control</div>
-                            <div style="font-size:11px; color:#64748b; font-weight:700;">Active ID: <span style="color:#0284c7;">${cid}</span></div>
+            <div class="dp-hq-panel" role="dialog" aria-modal="true" aria-label="Klyntra Master HQ">
+                <div class="dp-hq-header">
+                    <div class="dp-hq-brand">
+                        <div class="dp-hq-brand-ico"><i class="fa-solid fa-bolt"></i></div>
+                        <div style="min-width:0;">
+                            <div class="dp-hq-title">Klyntra Master HQ</div>
+                            <div class="dp-hq-sub">
+                                <span style="width:6px; height:6px; border-radius:50%; background:#10b981; display:inline-block;"></span>
+                                <span>Super Admin · Esc to close</span>
+                            </div>
                         </div>
                     </div>
-                    <button type="button" onclick="document.getElementById('dp-klyntra-super-modal').remove()" style="border:none; background:#f1f5f9; width:32px; height:32px; border-radius:50%; font-weight:800; cursor:pointer;">✕</button>
+                    <button type="button" class="dp-hq-close" id="dp-hq-close-btn" aria-label="Close">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
                 </div>
 
-                <!-- 1. Current Outlet Control -->
-                <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:14px; padding:12px; margin-bottom:14px;">
-                    <div style="font-size:11px; font-weight:800; color:#475569; text-transform:uppercase; margin-bottom:8px;">1. Current Outlet (${cid})</div>
-                    <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin-bottom:8px;">
-                        <button type="button" data-days="15" data-plan="15-Day Free Trial" style="background:#334155; color:#fff; border:none; padding:8px 4px; border-radius:8px; font-size:11.5px; font-weight:800; cursor:pointer;">+15d</button>
-                        <button type="button" data-days="30" data-plan="Monthly Plan" style="background:#0284c7; color:#fff; border:none; padding:8px 4px; border-radius:8px; font-size:11.5px; font-weight:800; cursor:pointer;">+1M</button>
-                        <button type="button" data-days="365" data-plan="1-Year Plan" style="background:#16a34a; color:#fff; border:none; padding:8px 4px; border-radius:8px; font-size:11.5px; font-weight:800; cursor:pointer;">+1Y</button>
-                        <button type="button" data-days="-1" data-plan="Expired" style="background:#dc2626; color:#fff; border:none; padding:8px 4px; border-radius:8px; font-size:11.5px; font-weight:800; cursor:pointer;">🔒 Lock</button>
-                    </div>
-                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:8px;">
-                        <button type="button" id="dp-mc-mode-table" style="padding:7px; border-radius:8px; font-size:11.5px; font-weight:800; cursor:pointer; border:1.5px solid ${!isStall ? '#0f172a' : '#cbd5e1'}; background:${!isStall ? '#0f172a' : '#fff'}; color:${!isStall ? '#fff' : '#334155'};">🍽️ Cafe (Tables)</button>
-                        <button type="button" id="dp-mc-mode-stall" style="padding:7px; border-radius:8px; font-size:11.5px; font-weight:800; cursor:pointer; border:1.5px solid ${isStall ? '#ea580c' : '#cbd5e1'}; background:${isStall ? '#ea580c' : '#fff'}; color:${isStall ? '#fff' : '#334155'};">🏪 Stall (No Tables)</button>
-                    </div>
-                    <div style="display:flex; gap:6px; margin-bottom:8px;">
-                        <input type="text" id="dp-mc-cur-pass" value="${curPass}" placeholder="Outlet Password" style="flex:1; padding:7px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:12px;">
-                        <button type="button" id="dp-mc-save-cur-pass" style="background:#0f172a; color:#fff; border:none; padding:7px 11px; border-radius:8px; font-size:11.5px; font-weight:800; cursor:pointer;">Save Pass</button>
-                    </div>
-                    <button type="button" id="dp-mc-clear-orders" style="width:100%; background:#fef2f2; color:#dc2626; border:1px solid #fecaca; padding:8px; border-radius:8px; font-size:12px; font-weight:800; cursor:pointer; margin-top:6px;">🔄 Clear Test Orders & Reset Token #01 (Keep Menu)</button>
-                    <button type="button" id="dp-modal-copy-link" style="width:100%; background:#fff; color:#0f172a; border:1px solid #cbd5e1; padding:8px; border-radius:8px; font-size:12px; font-weight:800; cursor:pointer;">📋 Copy Clean Link for ${cid}</button>
+                <div class="dp-hq-tabs">
+                    <button type="button" class="dp-hq-tab" data-hq-tab="active">
+                        <i class="fa-solid fa-sliders"></i> Active
+                    </button>
+                    <button type="button" class="dp-hq-tab" data-hq-tab="clients">
+                        <i class="fa-solid fa-store"></i> Clients <span class="dp-hq-count-chip" id="dp-hq-tab-count">–</span>
+                    </button>
+                    <button type="button" class="dp-hq-tab" data-hq-tab="create">
+                        <i class="fa-solid fa-plus"></i> New
+                    </button>
                 </div>
 
-                <!-- 2. Create New Client POS -->
-                <div style="background:#fff7ed; border:1px solid #fed7aa; border-radius:14px; padding:12px; margin-bottom:14px;">
-                    <div style="font-size:11px; font-weight:800; color:#c2410c; text-transform:uppercase; margin-bottom:8px;">2. Create New Client POS (15-Day Trial)</div>
-                    <input type="text" id="dp-nc-name" placeholder="Cafe Name (e.g. Sweetopia Cafe)" style="width:100%; box-sizing:border-box; padding:9px 11px; border:1.5px solid #cbd5e1; border-radius:9px; font-size:13px; font-weight:700; margin-bottom:8px;">
-                    <input type="text" id="dp-nc-id" placeholder="sweetopiacafe" style="width:100%; box-sizing:border-box; padding:8px 11px; border:1.5px solid #e2e8f0; border-radius:9px; font-size:12.5px; font-weight:800; color:#0284c7; margin-bottom:8px; background:#f8fafc;">
-                    <select id="dp-nc-mode" style="width:100%; box-sizing:border-box; padding:9px 11px; border:1.5px solid #cbd5e1; border-radius:9px; font-size:12.5px; font-weight:700; background:#fff; margin-bottom:8px;">
-                        <option value="table">🍽️ Full Cafe Plan (With Tables)</option>
-                        <option value="counter">🏪 Stall / Counter Plan (No Tables)</option>
-                    </select>
-                    <input type="text" id="dp-nc-pass" placeholder="Set Client Login Password (e.g. 1234)" style="width:100%; box-sizing:border-box; padding:9px 11px; border:1.5px solid #fdba74; border-radius:9px; font-size:13px; font-weight:700; margin-bottom:10px; background:#fff;">
-                    <button type="button" id="dp-nc-submit" style="width:100%; background:#f97316; color:#fff; border:none; padding:10px; border-radius:9px; font-size:13px; font-weight:800; cursor:pointer;">🚀 Create & Open Client POS</button>
+                <div class="dp-hq-body">
+                    <!-- TAB 1: ACTIVE OUTLET -->
+                    <div class="dp-hq-pane" data-hq-pane="active">
+                        <div class="dp-hq-card">
+                            <div class="dp-hq-hero">
+                                <div style="min-width:0;">
+                                    <div class="dp-hq-label" style="margin-bottom:3px;">Current Outlet</div>
+                                    <div class="dp-hq-outlet-name">${esc(cpSettings.cafeName || cid)}</div>
+                                    <div class="dp-hq-meta-row">
+                                        <span class="dp-hq-pill"><i class="fa-solid fa-fingerprint"></i> ${esc(cid)}</span>
+                                        <span class="dp-hq-pill amber">${isStall ? '🏪 Stall Mode' : '🍽️ Table Mode'}</span>
+                                        <span class="dp-hq-pill green" id="dp-hq-active-plan">${isDemo ? 'Master Demo' : 'Checking...'}</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="dp-hq-card">
+                            <div class="dp-hq-label">Plan Validity</div>
+                            <div class="dp-hq-plan-grid">
+                                <button type="button" class="dp-hq-plan-btn" data-days="15" data-plan="15-Day Free Trial">+15d<span>Trial</span></button>
+                                <button type="button" class="dp-hq-plan-btn" data-days="30" data-plan="Monthly Plan">+1M<span>Monthly</span></button>
+                                <button type="button" class="dp-hq-plan-btn pro" data-days="365" data-plan="1-Year Plan">+1Y<span>Annual</span></button>
+                                <button type="button" class="dp-hq-plan-btn lock" data-days="-1" data-plan="Expired">Lock<span>Pause</span></button>
+                            </div>
+                        </div>
+
+                        <div class="dp-hq-card">
+                            <div class="dp-hq-label">Outlet Mode</div>
+                            <div class="dp-hq-mode-grid">
+                                <button type="button" class="dp-hq-mode-btn ${!isStall ? 'active' : ''}" id="dp-mc-mode-table">
+                                    <strong><i class="fa-solid fa-chair"></i> Cafe Mode</strong>
+                                    <small>Tables + QR stands</small>
+                                </button>
+                                <button type="button" class="dp-hq-mode-btn ${isStall ? 'active' : ''}" id="dp-mc-mode-stall">
+                                    <strong><i class="fa-solid fa-ticket"></i> Stall Mode</strong>
+                                    <small>Customer name + Token</small>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="dp-hq-card">
+                            <div class="dp-hq-label">Login Password &amp; Quick Tools</div>
+                            <div class="dp-hq-input-row" style="margin-bottom:9px;">
+                                <input type="text" class="dp-hq-input" id="dp-mc-cur-pass" value="${esc(curPass)}" placeholder="Set Outlet Password">
+                                <button type="button" class="dp-hq-btn emerald" id="dp-mc-save-cur-pass"><i class="fa-solid fa-check"></i> Save</button>
+                            </div>
+                            <div class="dp-hq-action-pair">
+                                <button type="button" class="dp-hq-btn" id="dp-modal-copy-link"><i class="fa-regular fa-copy"></i> Copy Clean Link</button>
+                                <button type="button" class="dp-hq-btn danger" id="dp-mc-clear-orders"><i class="fa-solid fa-rotate-left"></i> Reset Token #01</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- TAB 2: ALL CLIENTS DIRECTORY -->
+                    <div class="dp-hq-pane" data-hq-pane="clients">
+                        <div class="dp-hq-kpi-row">
+                            <div class="dp-hq-kpi"><strong id="dp-hq-kpi-total">–</strong><span>Clients</span></div>
+                            <div class="dp-hq-kpi"><strong id="dp-hq-kpi-active" style="color:#34d399;">–</strong><span>Active</span></div>
+                            <div class="dp-hq-kpi"><strong id="dp-hq-kpi-alert" style="color:#fbbf24;">–</strong><span>Expiring / Lock</span></div>
+                        </div>
+
+                        <div class="dp-hq-search-wrap">
+                            <i class="fa-solid fa-magnifying-glass"></i>
+                            <input type="text" class="dp-hq-input" id="dp-hq-client-search" placeholder="Search cafe name or ID..." autocomplete="off">
+                        </div>
+
+                        <div id="dp-all-tenants-list">
+                            <div class="dp-hq-empty"><i class="fa-solid fa-spinner fa-spin"></i> Loading outlets...</div>
+                        </div>
+                    </div>
+
+                    <!-- TAB 3: CREATE NEW CLIENT -->
+                    <div class="dp-hq-pane" data-hq-pane="create">
+                        <div id="dp-hq-create-form-wrap">
+                            <div class="dp-hq-card">
+                                <div class="dp-hq-field">
+                                    <label>Cafe / Stall Name</label>
+                                    <input type="text" class="dp-hq-input" id="dp-nc-name" placeholder="e.g. Patel's Food">
+                                </div>
+                                <div class="dp-hq-field">
+                                    <label>Unique Outlet ID (auto-generated)</label>
+                                    <input type="text" class="dp-hq-input" id="dp-nc-id" placeholder="patelsfood" style="color:#6ee7b7;">
+                                </div>
+                                <div class="dp-hq-field">
+                                    <label>Setup Mode</label>
+                                    <div class="dp-hq-mode-grid">
+                                        <button type="button" class="dp-hq-mode-btn active" data-nc-mode="counter">
+                                            <strong><i class="fa-solid fa-ticket"></i> Stall / Counter</strong>
+                                            <small>No tables · Tokens</small>
+                                        </button>
+                                        <button type="button" class="dp-hq-mode-btn" data-nc-mode="table">
+                                            <strong><i class="fa-solid fa-chair"></i> Full Cafe</strong>
+                                            <small>With table QR</small>
+                                        </button>
+                                    </div>
+                                </div>
+                                <div class="dp-hq-field">
+                                    <label>Starting Validity</label>
+                                    <div class="dp-hq-chip-row">
+                                        <button type="button" class="dp-hq-chip active" data-nc-days="15" data-nc-plan="15-Day Free Trial">15d Trial</button>
+                                        <button type="button" class="dp-hq-chip" data-nc-days="30" data-nc-plan="Monthly Plan">1 Month</button>
+                                        <button type="button" class="dp-hq-chip" data-nc-days="365" data-nc-plan="1-Year Plan">1 Year</button>
+                                    </div>
+                                </div>
+                                <div class="dp-hq-field" style="margin-bottom:0;">
+                                    <label>Client Login Password</label>
+                                    <div class="dp-hq-input-row">
+                                        <input type="text" class="dp-hq-input" id="dp-nc-pass" placeholder="e.g. 4829 or custom">
+                                        <button type="button" class="dp-hq-btn" id="dp-nc-gen-pass" title="Random PIN"><i class="fa-solid fa-dice"></i></button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <button type="button" class="dp-hq-btn primary" id="dp-nc-submit">
+                                <i class="fa-solid fa-rocket"></i> Create &amp; Launch Client POS
+                            </button>
+                        </div>
+
+                        <div id="dp-hq-created-wrap" class="dp-hq-card dp-hq-created-box" style="display:none;"></div>
+                    </div>
                 </div>
 
-                <!-- 3. All Client Outlets -->
-                <div style="border:1px solid #e2e8f0; border-radius:14px; padding:12px;">
-                    <div style="font-size:11px; font-weight:800; color:#475569; text-transform:uppercase; margin-bottom:8px;">3. All Client Outlets</div>
-                    <div id="dp-all-tenants-list" style="font-size:12px; color:#64748b;">Loading outlets...</div>
-                </div>
+                <div class="dp-hq-toast" id="dp-hq-toast"></div>
             </div>
         `;
         document.body.appendChild(modal);
 
-        // Plan validity buttons
+        // Inline Toast Helper (always visible on top of modal)
+        let toastT = null;
+        const hqToast = (msg) => {
+            const t = modal.querySelector('#dp-hq-toast');
+            if (!t) return;
+            t.textContent = msg;
+            t.classList.add('show');
+            clearTimeout(toastT);
+            toastT = setTimeout(() => t.classList.remove('show'), 2100);
+        };
+
+        modal.querySelector('#dp-hq-close-btn').onclick = closeKlyntraSuperModal;
+
+        // Tab Switching
+        const setTab = (tabName) => {
+            modal.querySelectorAll('.dp-hq-tab').forEach(b => b.classList.toggle('active', b.dataset.hqTab === tabName));
+            modal.querySelectorAll('.dp-hq-pane').forEach(p => p.classList.toggle('active', p.dataset.hqPane === tabName));
+        };
+        modal.querySelectorAll('.dp-hq-tab').forEach(btn => {
+            btn.onclick = () => setTab(btn.dataset.hqTab);
+        });
+        setTab(initialTab);
+
+        // Active Outlet Plan Buttons
         modal.querySelectorAll('button[data-days]').forEach(btn => {
             btn.onclick = async () => {
-                if (isMainDemo(cid)) return alert('Main demo account cannot be locked.');
-                const days = Number(btn.getAttribute('data-days'));
-                const planName = btn.getAttribute('data-plan');
+                if (isDemo) return hqToast('Demo account lock nahi thay');
+                const days = Number(btn.dataset.days);
+                const planName = btn.dataset.plan;
                 const subPayload = {
                     planName,
                     updatedAt: Date.now(),
@@ -2825,35 +3200,50 @@ window.deleteMenuItemFromEditor = function () {
                 };
                 if (db) await db.ref(`tenants/${cid}/subscription`).set(subPayload).catch(() => {});
                 evaluateSubscription(cid, subPayload);
-                modal.remove();
+                const pill = modal.querySelector('#dp-hq-active-plan');
+                if (pill) {
+                    pill.textContent = days < 0 ? 'Locked' : `${days}d left`;
+                    pill.className = `dp-hq-pill ${days < 0 ? 'red' : 'green'}`;
+                }
+                hqToast(days < 0 ? 'Outlet locked' : `${planName} applied`);
+                loadClientsDirectory();
             };
         });
 
-        // Switch Cafe <-> Stall Mode
+        // Mode Switch
         modal.querySelector('#dp-mc-mode-table').onclick = () => {
             cpSettings.shopMode = 'table';
             window.savePosData();
             applyOutletBrandingAndMode();
-            modal.remove();
+            hqToast('Switched to Cafe (Table) Mode');
+            closeKlyntraSuperModal();
         };
         modal.querySelector('#dp-mc-mode-stall').onclick = () => {
             cpSettings.shopMode = 'counter';
             window.savePosData();
             applyOutletBrandingAndMode();
-            modal.remove();
+            hqToast('Switched to Stall (Token) Mode');
+            closeKlyntraSuperModal();
         };
 
-        // Update current outlet password
+        // Save Current Outlet Password
         modal.querySelector('#dp-mc-save-cur-pass').onclick = () => {
             const p = modal.querySelector('#dp-mc-cur-pass').value.trim();
-            if (!p) return alert('Enter password first.');
+            if (!p) return hqToast('Password lakho pehla');
             saveAccountEverywhere(cid, { cafeName: cpSettings.cafeName, password: p });
-            alert(`✅ Password saved for "${cid}"!`);
+            hqToast('Password saved');
         };
 
-        // Copy clean link
-       modal.querySelector('#dp-mc-clear-orders').onclick = async () => {
-            if (!confirm(`Clear all active orders & reset today's token back to #01 for "${cid}"?\n(Client nu menu & settings safe rehse!)`)) return;
+        // Copy Clean Link
+        modal.querySelector('#dp-modal-copy-link').onclick = async () => {
+            const link = `${getCleanBaseUrl()}?cafe=${encodeURIComponent(cid)}`;
+            try { await navigator.clipboard.writeText(link); } catch (e) {}
+            hqToast('Clean link copied');
+        };
+
+        // Clear Test Orders & Reset Token #01 (Keep Menu!)
+        modal.querySelector('#dp-mc-clear-orders').onclick = async () => {
+            if (!confirm(`Clear all active orders & reset today's token to #01 for "${cid}"?\n(Menu & settings safe rehse!)`)) return;
             const todayStr = getTodayISO(0);
             orders.length = 0;
             orderCounter = 1;
@@ -2869,38 +3259,194 @@ window.deleteMenuItemFromEditor = function () {
                 stockMap: menuItems.reduce((acc, item) => { acc[item.id] = item.stock; return acc; }, {})
             }));
             window.renderOwnerDashboard('All');
-            alert('✅ Test orders clear thai gaya! Next order Token #01 thi chalu thase.');
-            modal.remove();
+            hqToast('Token reset to #01 (Menu safe)');
         };
 
-        // Create New Client
+        // Clients Directory Loader (Safe for apostrophes like "Patel's Food"!)
+        let cachedClients = [];
+        const renderClientCards = (query = '') => {
+            const listEl = modal.querySelector('#dp-all-tenants-list');
+            if (!listEl) return;
+            const q = query.trim().toLowerCase();
+            const filtered = cachedClients.filter(c =>
+                !q || c.name.toLowerCase().includes(q) || c.id.toLowerCase().includes(q)
+            );
+
+            if (!filtered.length) {
+                listEl.innerHTML = `<div class="dp-hq-empty">${q ? 'No matching outlets found.' : 'No client outlets created yet.'}</div>`;
+                return;
+            }
+
+            listEl.innerHTML = filtered.map(c => {
+                const badgeCls = c.isLocked ? 'red' : (c.daysLeft <= 5 ? 'amber' : 'green');
+                const badgeTxt = c.isLocked ? 'Locked' : `${c.daysLeft}d left`;
+                return `
+                    <div class="dp-hq-client-card dp-tenant-row">
+                        <div class="dp-hq-client-top">
+                            <div style="min-width:0;">
+                                <div class="dp-hq-client-name">${esc(c.name)}</div>
+                                <div class="dp-hq-client-sub">ID: ${esc(c.id)} · ${c.isStall ? 'Stall' : 'Cafe'} · ${c.orderCount} orders (₹${c.revenue.toLocaleString('en-IN')})</div>
+                            </div>
+                            <span class="dp-hq-pill ${badgeCls}">${badgeTxt}</span>
+                        </div>
+                        <div class="dp-hq-client-acts">
+                            <a href="${getCleanBaseUrl()}?cafe=${encodeURIComponent(c.id)}" class="dp-hq-btn emerald"><i class="fa-solid fa-arrow-up-right-from-square"></i> Open</a>
+                            <button type="button" class="dp-hq-btn" data-hq-renew="${esc(c.id)}">+30d</button>
+                            <button type="button" class="dp-hq-btn" data-hq-copy="${esc(c.id)}"><i class="fa-regular fa-copy"></i></button>
+                            <button type="button" class="dp-hq-btn danger" data-hq-del="${esc(c.id)}" data-hq-del-name="${esc(c.name)}"><i class="fa-solid fa-trash-can"></i></button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            listEl.querySelectorAll('[data-hq-renew]').forEach(btn => {
+                btn.onclick = async () => {
+                    const targetId = btn.dataset.hqRenew;
+                    const subPayload = {
+                        planName: 'Monthly Plan',
+                        updatedAt: Date.now(),
+                        expiresAt: Date.now() + 30 * DAY_MS,
+                        unlimited: false
+                    };
+                    if (db) await db.ref(`tenants/${targetId}/subscription`).set(subPayload).catch(() => {});
+                    hqToast(`${targetId}: +30 days added`);
+                    loadClientsDirectory();
+                };
+            });
+
+            listEl.querySelectorAll('[data-hq-copy]').forEach(btn => {
+                btn.onclick = async () => {
+                    const link = `${getCleanBaseUrl()}?cafe=${encodeURIComponent(btn.dataset.hqCopy)}`;
+                    try { await navigator.clipboard.writeText(link); } catch (e) {}
+                    hqToast(`Copied link for ${btn.dataset.hqCopy}`);
+                };
+            });
+
+            listEl.querySelectorAll('[data-hq-del]').forEach(btn => {
+                btn.onclick = () => {
+                    window.permanentlyDeleteOutlet(btn.dataset.hqDel, btn.dataset.hqDelName, btn);
+                };
+            });
+        };
+
+        const loadClientsDirectory = () => {
+            if (!db) {
+                modal.querySelector('#dp-all-tenants-list').innerHTML = `<div class="dp-hq-empty">Firebase offline</div>`;
+                return;
+            }
+            db.ref('tenants').once('value').then(snap => {
+                const data = snap.val() || {};
+                const deleted = getDeletedIds();
+                const keys = Object.keys(data).filter(k => !isMainDemo(k) && !deleted.includes(k.toLowerCase()));
+
+                let activeCount = 0;
+                let alertCount = 0;
+
+                cachedClients = keys.map(k => {
+                    const t = data[k] || {};
+                    const exp = t.subscription?.expiresAt ? Number(t.subscription.expiresAt) : 0;
+                    const isLocked = Boolean(exp && Date.now() > exp);
+                    const daysLeft = exp ? Math.ceil((exp - Date.now()) / DAY_MS) : 15;
+                    if (isLocked || daysLeft <= 5) alertCount++;
+                    if (!isLocked) activeCount++;
+
+                    const rawOrds = t.orders ? (Array.isArray(t.orders) ? t.orders : Object.values(t.orders)) : [];
+                    const validOrds = rawOrds.filter(o => o && typeof o === 'object');
+                    const revenue = validOrds.reduce((s, o) => s + (Number(o.total) || 0), 0);
+
+                    return {
+                        id: k,
+                        name: t.settings?.cafeName || k,
+                        isStall: t.settings?.shopMode === 'counter',
+                        isLocked,
+                        daysLeft,
+                        orderCount: validOrds.length,
+                        revenue
+                    };
+                }).sort((a, b) => a.name.localeCompare(b.name));
+
+                const tabChip = modal.querySelector('#dp-hq-tab-count');
+                if (tabChip) tabChip.textContent = cachedClients.length;
+                modal.querySelector('#dp-hq-kpi-total').textContent = cachedClients.length;
+                modal.querySelector('#dp-hq-kpi-active').textContent = activeCount;
+                modal.querySelector('#dp-hq-kpi-alert').textContent = alertCount;
+
+                // Update active outlet status badge live
+                const curSub = data[cid]?.subscription;
+                const activePill = modal.querySelector('#dp-hq-active-plan');
+                if (activePill && !isDemo) {
+                    if (curSub?.expiresAt) {
+                        const dLeft = Math.ceil((Number(curSub.expiresAt) - Date.now()) / DAY_MS);
+                        activePill.textContent = dLeft < 0 ? 'Locked' : `${dLeft}d left`;
+                        activePill.className = `dp-hq-pill ${dLeft < 0 ? 'red' : (dLeft <= 5 ? 'amber' : 'green')}`;
+                    } else {
+                        activePill.textContent = 'Active';
+                    }
+                }
+
+                renderClientCards(modal.querySelector('#dp-hq-client-search')?.value || '');
+            }).catch(() => {
+                modal.querySelector('#dp-all-tenants-list').innerHTML = `<div class="dp-hq-empty">Could not load outlets.</div>`;
+            });
+        };
+
+        modal.querySelector('#dp-hq-client-search').oninput = e => renderClientCards(e.target.value);
+        loadClientsDirectory();
+
+        // Create New Client Wizard
+        let ncMode = 'counter';
+        let ncDays = 15;
+        let ncPlan = '15-Day Free Trial';
+
+        modal.querySelectorAll('[data-nc-mode]').forEach(btn => {
+            btn.onclick = () => {
+                ncMode = btn.dataset.ncMode;
+                modal.querySelectorAll('[data-nc-mode]').forEach(b => b.classList.toggle('active', b === btn));
+            };
+        });
+        modal.querySelectorAll('[data-nc-days]').forEach(btn => {
+            btn.onclick = () => {
+                ncDays = Number(btn.dataset.ncDays);
+                ncPlan = btn.dataset.ncPlan;
+                modal.querySelectorAll('[data-nc-days]').forEach(b => b.classList.toggle('active', b === btn));
+            };
+        });
+
         const nameInp = modal.querySelector('#dp-nc-name');
         const idInp = modal.querySelector('#dp-nc-id');
         nameInp.oninput = () => { idInp.value = slugifyCafeName(nameInp.value); };
 
+        modal.querySelector('#dp-nc-gen-pass').onclick = () => {
+            const pin = String(Math.floor(100000 + Math.random() * 900000));
+            modal.querySelector('#dp-nc-pass').value = pin;
+            hqToast('Random PIN generated');
+        };
+
         modal.querySelector('#dp-nc-submit').onclick = async () => {
             const shopName = nameInp.value.trim();
             const cleanId = slugifyCafeName(idInp.value || shopName);
-            const chosenMode = modal.querySelector('#dp-nc-mode').value;
             const chosenPass = modal.querySelector('#dp-nc-pass').value.trim() || '1234';
 
             if (!shopName || !cleanId || isMainDemo(cleanId)) {
-                return alert('Enter valid Cafe Name & ID.');
+                return hqToast('Valid Cafe Name & ID nakho');
             }
 
-            // Un-mark deleted if recreating intentionally
+            const submitBtn = modal.querySelector('#dp-nc-submit');
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Launching...';
+
             const delUpdated = getDeletedIds().filter(x => x !== cleanId);
             localStorage.setItem(DELETED_IDS_KEY, JSON.stringify(delUpdated));
             if (db) await db.ref(`klyntra_deleted_tenants/${cleanId}`).remove().catch(() => {});
 
             const settingsPayload = Object.assign({}, defaultCpSettings, {
                 cafeName: shopName,
-                shopMode: chosenMode
+                shopMode: ncMode
             });
             const subPayload = {
-                planName: '15-Day Free Trial',
+                planName: ncPlan,
                 startedAt: Date.now(),
-                expiresAt: Date.now() + (15 * DAY_MS),
+                expiresAt: Date.now() + (ncDays * DAY_MS),
                 unlimited: false
             };
 
@@ -2913,46 +3459,40 @@ window.deleteMenuItemFromEditor = function () {
                 await db.ref(`tenants/${cleanId}/subscription`).set(subPayload).catch(() => {});
             }
 
-            alert(`✅ Client Created!\n\nCafe User ID: ${cleanId}\nPassword: ${chosenPass}`);
-            sessionStorage.setItem(SESSION_KEY, cleanId);
-            window.location.href = `${getCleanBaseUrl()}?cafe=${encodeURIComponent(cleanId)}`;
+            const cleanPortalUrl = getCleanBaseUrl();
+            const credsMsg = [
+                `Welcome to DinePlus POS - ${shopName}`,
+                `Login URL: ${cleanPortalUrl}`,
+                `User ID: ${cleanId}`,
+                `Password: ${chosenPass}`,
+                `Mode: ${ncMode === 'counter' ? 'Stall (Token)' : 'Cafe (Tables)'} | Plan: ${ncPlan}`
+            ].join('\n');
+
+            modal.querySelector('#dp-hq-create-form-wrap').style.display = 'none';
+            const createdWrap = modal.querySelector('#dp-hq-created-wrap');
+            createdWrap.style.display = 'block';
+            createdWrap.innerHTML = `
+                <div class="dp-hq-created-ico"><i class="fa-solid fa-check"></i></div>
+                <div style="font-size:1.05rem; font-weight:800; color:#fff;">${esc(shopName)} is Live!</div>
+                <div style="font-size:0.75rem; color:#86b3a9; margin-top:2px;">Send these login details to client (admin key vagar):</div>
+                <pre class="dp-hq-cred-pre">${esc(credsMsg)}</pre>
+                <div class="dp-hq-action-pair">
+                    <button type="button" class="dp-hq-btn" id="dp-hq-copy-creds"><i class="fa-regular fa-copy"></i> Copy Details</button>
+                    <button type="button" class="dp-hq-btn emerald" id="dp-hq-open-new"><i class="fa-solid fa-arrow-right"></i> Open Outlet</button>
+                </div>
+            `;
+
+            createdWrap.querySelector('#dp-hq-copy-creds').onclick = async () => {
+                try { await navigator.clipboard.writeText(credsMsg); } catch (e) {}
+                hqToast('Client credentials copied!');
+            };
+            createdWrap.querySelector('#dp-hq-open-new').onclick = () => {
+                sessionStorage.setItem(SESSION_KEY, cleanId);
+                window.location.href = `${cleanPortalUrl}?cafe=${encodeURIComponent(cleanId)}`;
+            };
+
+            loadClientsDirectory();
         };
-
-        // Load All Client Outlets
-        const listEl = modal.querySelector('#dp-all-tenants-list');
-        if (db) {
-            db.ref('tenants').once('value').then(snap => {
-                const data = snap.val() || {};
-                const deleted = getDeletedIds();
-                const keys = Object.keys(data).filter(k => !isMainDemo(k) && !deleted.includes(k.toLowerCase()));
-                if (!keys.length) {
-                    listEl.textContent = 'No client outlets created yet.';
-                    return;
-                }
-                listEl.innerHTML = keys.map(k => {
-                    const t = data[k] || {};
-                    const cname = t.settings?.cafeName || k;
-                    const exp = t.subscription?.expiresAt ? Number(t.subscription.expiresAt) : 0;
-                    const daysLeft = exp ? Math.ceil((exp - Date.now()) / DAY_MS) : 15;
-                    const badge = (exp && Date.now() > exp)
-                        ? `<span style="color:#dc2626; font-weight:800;">🔒 Locked</span>`
-                        : `<span style="color:#16a34a; font-weight:800;">✅ ${daysLeft}d left</span>`;
-
-                    return `
-                        <div class="dp-tenant-row" style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 0; border-bottom:1px solid #f1f5f9;">
-                            <div style="min-width:0; flex:1;">
-                                <div style="font-weight:800; color:#0f172a; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${cname}</div>
-                                <div style="font-size:11px; color:#64748b;">ID: ${k} • ${badge}</div>
-                            </div>
-                            <div style="display:flex; align-items:center; gap:6px;">
-                                <a href="${getCleanBaseUrl()}?cafe=${encodeURIComponent(k)}" style="background:#eff6ff; color:#1d4ed8; text-decoration:none; padding:5px 10px; border-radius:7px; font-size:11px; font-weight:800;">Open →</a>
-                                <button type="button" onclick="permanentlyDeleteOutlet('${k}', '${cname.replace(/'/g, '')}', this)" style="background:#fee2e2; color:#dc2626; border:none; padding:5px 8px; border-radius:7px; font-size:11px; font-weight:800; cursor:pointer;">🗑️</button>
-                            </div>
-                        </div>
-                    `;
-                }).join('');
-            });
-        }
     }
 
     window.permanentlyDeleteOutlet = async function (targetId, targetName, btnEl) {
@@ -3005,17 +3545,25 @@ window.deleteMenuItemFromEditor = function () {
         }
         overlay.classList.remove('hidden');
 
+        overlay.classList.remove('hidden', 'is-unlocking');
+
         overlay.innerHTML = `
-            <div class="auth-card">
+            <div class="dp-auth-bg" aria-hidden="true">
+                <div class="dp-auth-orb dp-orb-1"></div>
+                <div class="dp-auth-orb dp-orb-2"></div>
+                <div class="dp-auth-orb dp-orb-3"></div>
+                <div class="dp-auth-grid"></div>
+                <div class="dp-auth-sparks">
+                    <span></span><span></span><span></span><span></span>
+                    <span></span><span></span><span></span><span></span>
+                </div>
+            </div>
+
+            <div class="auth-card" id="dp-auth-card">
                 <div class="auth-brand">
                     <div class="auth-brand-icon"><i class="fa-solid fa-cash-register"></i></div>
-                    <h2 style="margin:0; font-size:1.35rem; color:#0f172a;">DinePlus POS</h2>
-                    <p style="margin:4px 0 0; font-size:0.82rem; color:#64748b;">Authorized Outlet Login Portal</p>
-                </div>
-
-                <div class="auth-tabs">
-                    <button type="button" class="auth-tab active" id="tab-login" onclick="switchAuthTab('login')">Cafe Login</button>
-                    <button type="button" class="auth-tab" id="tab-register" onclick="switchAuthTab('register')">New Cafe ID</button>
+                    <h2 style="margin:0; font-size:1.4rem;">DinePlus POS</h2>
+                    <p style="margin:4px 0 0; font-size:0.82rem; color:#536b66;">Authorized Outlet Login Portal</p>
                 </div>
 
                 <div id="auth-error-box" class="auth-error"></div>
@@ -3030,19 +3578,34 @@ window.deleteMenuItemFromEditor = function () {
                         <input type="password" id="login-cafe-pass" placeholder="Enter Password" required>
                     </div>
                     <div style="text-align:right; margin-bottom:10px;">
-                        <button type="button" onclick="toggleForgotBox()" style="background:none; border:none; color:#ea580c; font-size:12px; font-weight:800; cursor:pointer; padding:0;">Forgot Password?</button>
+                        <button type="button" onclick="toggleForgotBox()" style="background:none; border:none; color:#c2410c; font-size:12px; font-weight:800; cursor:pointer; padding:0;">Forgot Password?</button>
                     </div>
-                    <button type="submit" class="auth-submit-btn"><i class="fa-solid fa-lock"></i> Unlock POS Dashboard</button>
+                    <button type="submit" id="dp-login-submit-btn" class="auth-submit-btn"><i class="fa-solid fa-lock"></i> Unlock POS Dashboard</button>
                 </form>
 
-                <div id="dp-forgot-box" style="display:none; margin-top:12px; padding:12px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px;">
-                    <div style="font-size:12.5px; font-weight:900; color:#0f172a; margin-bottom:6px;">🔑 Reset Password</div>
-                    <input type="text" id="dp-fp-id" placeholder="Cafe User ID" style="width:100%; box-sizing:border-box; padding:8px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:12.5px; margin-bottom:7px;">
-                    <input type="tel" id="dp-fp-phone" placeholder="Registered Phone / WhatsApp No." style="width:100%; box-sizing:border-box; padding:8px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:12.5px; margin-bottom:7px;">
-                    <input type="text" id="dp-fp-newpass" placeholder="Enter New Password" style="width:100%; box-sizing:border-box; padding:8px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:12.5px; margin-bottom:8px;">
-                    <button type="button" onclick="submitForgotPassword()" style="width:100%; background:#0f172a; color:#fff; border:none; padding:9px; border-radius:8px; font-size:12.5px; font-weight:800; cursor:pointer; margin-bottom:6px;">Verify & Update Password</button>
-                    <a href="https://wa.me/${SUPPORT_PHONE}?text=Hello%20Klyntra%20Support%2C%20please%20reset%20my%20DinePlus%20POS%20password." target="_blank" style="display:block; text-align:center; font-size:11.5px; font-weight:800; color:#16a34a; text-decoration:none;">Reset via Klyntra WhatsApp →</a>
+                <div id="dp-auth-welcome" class="dp-auth-welcome" aria-live="polite">
+                    <div class="dp-welcome-ring-wrap">
+                        <span class="dp-welcome-ripple"></span>
+                        <svg class="dp-welcome-svg" viewBox="0 0 80 80">
+                            <circle class="dp-w-circle" cx="40" cy="40" r="34"></circle>
+                            <path class="dp-w-check" d="M25 41 L35 51 L55 30"></path>
+                        </svg>
+                    </div>
+                    <div class="dp-welcome-kicker">Access Granted</div>
+                    <div class="dp-welcome-name" id="dp-welcome-name">DinePlus POS</div>
+                    <div class="dp-welcome-sub">Launching live kitchen &amp; billing...</div>
+                    <div class="dp-welcome-bar"><span></span></div>
                 </div>
+
+                <div id="dp-forgot-box" style="display:none; margin-top:12px; padding:12px; background:#f3f6f4; border:1px solid #d5e1db; border-radius:12px;">
+                    <div style="font-size:12.5px; font-weight:900; color:#0f2420; margin-bottom:6px;">🔑 Reset Password</div>
+                    <input type="text" id="dp-fp-id" placeholder="Cafe User ID" style="width:100%; box-sizing:border-box; padding:8px 10px; border:1px solid #d5e1db; border-radius:8px; font-size:12.5px; margin-bottom:7px;">
+                    <input type="tel" id="dp-fp-phone" placeholder="Registered Phone / WhatsApp No." style="width:100%; box-sizing:border-box; padding:8px 10px; border:1px solid #d5e1db; border-radius:8px; font-size:12.5px; margin-bottom:7px;">
+                    <input type="text" id="dp-fp-newpass" placeholder="Enter New Password" style="width:100%; box-sizing:border-box; padding:8px 10px; border:1px solid #d5e1db; border-radius:8px; font-size:12.5px; margin-bottom:8px;">
+                    <button type="button" onclick="submitForgotPassword()" style="width:100%; background:#0b1f1c; color:#fff; border:none; padding:9px; border-radius:8px; font-size:12.5px; font-weight:800; cursor:pointer; margin-bottom:6px;">Verify &amp; Update Password</button>
+                    <a href="https://wa.me/${SUPPORT_PHONE}?text=Hello%20Klyntra%20Support%2C%20please%20reset%20my%20DinePlus%20POS%20password." target="_blank" style="display:block; text-align:center; font-size:11.5px; font-weight:800; color:#059669; text-decoration:none;">Reset via Klyntra WhatsApp →</a>
+                </div>
+                ${new URLSearchParams(window.location.search).get('admin') === MASTER_ADMIN_KEY ? `<button type="button" class="dp-login-hq-link" onclick="window.openKlyntraHQ && window.openKlyntraHQ()"><i class="fa-solid fa-bolt"></i> Open Master HQ <span class="dp-hq-mini-kbd">Ctrl K</span></button>` : ''}
             </div>
         `;
     }
@@ -3094,10 +3657,34 @@ window.deleteMenuItemFromEditor = function () {
         const id = document.getElementById('login-cafe-id').value.trim().toLowerCase();
         const pass = document.getElementById('login-cafe-pass').value.trim();
         const errBox = document.getElementById('auth-error-box');
+        const card = document.getElementById('dp-auth-card');
+        const submitBtn = document.getElementById('dp-login-submit-btn');
+        const prevBtnHtml = submitBtn ? submitBtn.innerHTML : '';
+
+        const triggerError = (msg) => {
+            if (errBox) {
+                errBox.textContent = msg;
+                errBox.style.display = 'block';
+            }
+            if (card) {
+                card.classList.remove('dp-shake');
+                void card.offsetWidth;
+                card.classList.add('dp-shake');
+            }
+            if (submitBtn) {
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = prevBtnHtml;
+            }
+        };
+
+        if (errBox) errBox.style.display = 'none';
+        if (submitBtn) {
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = '<span class="dp-btn-spinner"></span> Verifying...';
+        }
 
         if (getDeletedIds().includes(id)) {
-            errBox.textContent = 'This Cafe ID has been deactivated.';
-            errBox.style.display = 'block';
+            triggerError('This Cafe ID has been deactivated.');
             return;
         }
 
@@ -3113,15 +3700,41 @@ window.deleteMenuItemFromEditor = function () {
         }
 
         if (!accounts[id] || accounts[id].password !== pass) {
-            errBox.textContent = 'Invalid Cafe ID or Password! Access Denied.';
-            errBox.style.display = 'block';
+            triggerError('Invalid Cafe ID or Password! Access Denied.');
             return;
         }
 
         activeCafeId = id;
         sessionStorage.setItem(SESSION_KEY, id);
-        document.getElementById('cafe-auth-overlay')?.classList.add('hidden');
         loadTenantState(id);
+
+        // Play Welcome Unlock Transition before dissolving into POS Dashboard
+        const form = document.getElementById('cafe-login-form');
+        const forgot = document.getElementById('dp-forgot-box');
+        const welcome = document.getElementById('dp-auth-welcome');
+        const welcomeName = document.getElementById('dp-welcome-name');
+        const overlay = document.getElementById('cafe-auth-overlay');
+
+        if (welcomeName) welcomeName.textContent = accounts[id].cafeName || cpSettings.cafeName || id;
+        if (form) form.style.display = 'none';
+        if (forgot) forgot.style.display = 'none';
+        if (welcome) welcome.classList.add('show');
+
+        const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        const holdMs = reduceMotion ? 180 : 1120;
+        const exitMs = reduceMotion ? 120 : 540;
+
+        setTimeout(() => {
+            document.body.classList.add('dp-dashboard-enter');
+            overlay?.classList.add('is-unlocking');
+            setTimeout(() => {
+                overlay?.classList.add('hidden');
+                overlay?.classList.remove('is-unlocking');
+            }, exitMs);
+            setTimeout(() => {
+                document.body.classList.remove('dp-dashboard-enter');
+            }, exitMs + 680);
+        }, holdMs);
     };
 
     window.handleCafeRegister = function (e) {
@@ -3131,6 +3744,7 @@ window.deleteMenuItemFromEditor = function () {
 
     window.logoutCafeAccount = function () {
         sessionStorage.removeItem(SESSION_KEY);
+        sessionStorage.removeItem('dp_klyntra_admin_session');
         activeCafeId = '';
         renderAuthOverlay();
     };
@@ -3164,15 +3778,39 @@ window.deleteMenuItemFromEditor = function () {
         }
 
         // Mount Klyntra Master Control Crown Icon if ?admin=klyntra
-        if (isKlyntraAdmin() && !document.getElementById('dp-klyntra-corner-btn')) {
-            const btn = document.createElement('button');
-            btn.id = 'dp-klyntra-corner-btn';
-            btn.type = 'button';
-            btn.title = 'Klyntra Master Control';
-            btn.innerHTML = '👑';
-            btn.style.cssText = 'position:fixed; bottom:14px; right:14px; width:42px; height:42px; border-radius:50%; background:#0f172a; color:#38bdf8; border:1.5px solid #38bdf8; font-size:17px; z-index:2147483645; cursor:pointer; box-shadow:0 8px 20px rgba(0,0,0,0.4); display:flex; align-items:center; justify-content:center;';
-            btn.onclick = openKlyntraSuperModal;
-            document.body.appendChild(btn);
+        // Corner floating crown completely removed — clean triggers only (Admin session)
+        document.getElementById('dp-klyntra-corner-btn')?.remove();
+        if (isKlyntraAdmin() && !window._dpHqKeysBound) {
+            window._dpHqKeysBound = true;
+            window.openKlyntraHQ = () => openKlyntraSuperModal('active');
+
+            // 1. Laptop shortcut: Ctrl + K (open/toggle) & Esc (close)
+            document.addEventListener('keydown', (e) => {
+                if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+                    e.preventDefault();
+                    openKlyntraSuperModal('active');
+                } else if (e.key === 'Escape') {
+                    const m = document.getElementById('dp-klyntra-super-modal');
+                    if (!m) return;
+                    if (typeof closeKlyntraSuperModal === 'function') closeKlyntraSuperModal();
+                    else m.remove();
+                }
+            });
+
+            // 2. Phone & Desktop: 3 quick taps on DinePlus logo or login orange icon
+            let logoTapCount = 0;
+            let logoTapTimer = null;
+            document.addEventListener('click', (e) => {
+                if (!e.target.closest('.dp-brand-wrap, .auth-brand-icon, .logo')) return;
+                logoTapCount++;
+                clearTimeout(logoTapTimer);
+                if (logoTapCount >= 3) {
+                    logoTapCount = 0;
+                    openKlyntraSuperModal('active');
+                    return;
+                }
+                logoTapTimer = setTimeout(() => { logoTapCount = 0; }, 900);
+            });
         }
 
         // Mode A: Customer scanned Table / Counter QR Code (No password required)x
@@ -3214,6 +3852,268 @@ window.deleteMenuItemFromEditor = function () {
         } else {
             renderAuthOverlay();
         }
+    }
+
+    // --- Micro Toasts, Menu Search, Now Serving Board, KOT Timer & Token Burst ---
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) metaTheme.setAttribute('content', '#0b1f1c');
+
+    let dpToastTimer = null;
+    window.showDpToast = function (msg, tone = '') {
+        let el = document.getElementById('dp-quick-toast');
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'dp-quick-toast';
+            el.className = 'dp-quick-toast';
+            document.body.appendChild(el);
+        }
+        el.textContent = msg;
+        el.className = `dp-quick-toast show${tone ? ' ' + tone : ''}`;
+        clearTimeout(dpToastTimer);
+        dpToastTimer = setTimeout(() => { el.classList.remove('show'); }, 2200);
+    };
+
+    function pulseCartFeedback(msg) {
+        const bar = document.getElementById('floating-cart-bar');
+        if (bar) {
+            bar.classList.remove('dp-cart-bump');
+            void bar.offsetWidth;
+            bar.classList.add('dp-cart-bump');
+        }
+        if (navigator.vibrate) navigator.vibrate(20);
+        if (msg) window.showDpToast(msg);
+    }
+
+    const _baseAddToCart = window.addToCart;
+    if (typeof _baseAddToCart === 'function') {
+        window.addToCart = function (id) {
+            _baseAddToCart(id);
+            const item = menuItems.find(m => m.id == id);
+            pulseCartFeedback(item ? `Added: ${item.name}` : 'Added to cart');
+        };
+    }
+
+    const _baseUpdateQty = window.updateQty;
+    if (typeof _baseUpdateQty === 'function') {
+        window.updateQty = function (id, change) {
+            _baseUpdateQty(id, change);
+            if (change > 0) pulseCartFeedback('');
+        };
+    }
+
+    // CSS Sparkle Burst whenever Order Success / Token Card pops up
+    const successBox = document.getElementById('order-success-box');
+    if (successBox && 'MutationObserver' in window) {
+        const fireBurst = () => {
+            const old = successBox.querySelector('.dp-burst-layer');
+            if (old) old.remove();
+            const layer = document.createElement('div');
+            layer.className = 'dp-burst-layer';
+            const colors = ['#10b981', '#f59e0b', '#f26419', '#34d399', '#fbbf24'];
+            for (let i = 0; i < 16; i++) {
+                const dot = document.createElement('span');
+                dot.className = 'dp-burst-dot';
+                const ang = (Math.PI * 2 * i) / 16 + (Math.random() - 0.5) * 0.25;
+                const dist = 70 + Math.random() * 85;
+                dot.style.setProperty('--tx', `${Math.round(Math.cos(ang) * dist)}px`);
+                dot.style.setProperty('--ty', `${Math.round(Math.sin(ang) * dist)}px`);
+                dot.style.background = colors[i % colors.length];
+                dot.style.animationDelay = `${Math.random() * 0.08}s`;
+                layer.appendChild(dot);
+            }
+            successBox.appendChild(layer);
+            setTimeout(() => layer.remove(), 1100);
+        };
+
+        let wasShown = false;
+        const obs = new MutationObserver(() => {
+            const isShown = successBox.style.display === 'flex';
+            if (isShown && !wasShown) fireBurst();
+            wasShown = isShown;
+        });
+        obs.observe(successBox, { attributes: true, attributeFilter: ['style'] });
+    }
+
+    // Customer Menu Search Bar
+    let menuSearchQuery = '';
+    function ensureMenuSearchBar() {
+        const catTabs = document.querySelector('#customer-view .category-tabs');
+        if (!catTabs || document.getElementById('dp-menu-search-wrap')) return;
+        const wrap = document.createElement('div');
+        wrap.id = 'dp-menu-search-wrap';
+        wrap.className = 'dp-menu-search-wrap';
+        wrap.innerHTML = `
+            <i class="fa-solid fa-magnifying-glass dp-search-ico"></i>
+            <input type="text" id="dp-menu-search-input" class="dp-menu-search-input" placeholder="Search dishes, coffee, fries..." autocomplete="off">
+            <button type="button" id="dp-search-clear" class="dp-search-clear" aria-label="Clear search">✕</button>
+        `;
+        catTabs.insertAdjacentElement('afterend', wrap);
+
+        const inp = wrap.querySelector('#dp-menu-search-input');
+        const clr = wrap.querySelector('#dp-search-clear');
+        inp.addEventListener('input', () => {
+            menuSearchQuery = inp.value.trim().toLowerCase();
+            clr.classList.toggle('visible', menuSearchQuery.length > 0);
+            applyMenuSearchFilter();
+        });
+        clr.addEventListener('click', () => {
+            inp.value = '';
+            menuSearchQuery = '';
+            clr.classList.remove('visible');
+            applyMenuSearchFilter();
+            inp.focus();
+        });
+    }
+
+    function applyMenuSearchFilter() {
+        const grid = document.getElementById('menu-grid');
+        if (!grid) return;
+        const oldEmpty = grid.querySelector('.dp-search-empty');
+        if (oldEmpty) oldEmpty.remove();
+
+        const cards = grid.querySelectorAll('.menu-card');
+        let visibleCount = 0;
+        cards.forEach(card => {
+            if (!menuSearchQuery) {
+                card.classList.remove('dp-menu-card-hidden');
+                visibleCount++;
+                return;
+            }
+            const title = (card.querySelector('.item-title')?.textContent || '').toLowerCase();
+            const desc = (card.querySelector('.item-desc')?.textContent || '').toLowerCase();
+            const match = title.includes(menuSearchQuery) || desc.includes(menuSearchQuery);
+            card.classList.toggle('dp-menu-card-hidden', !match);
+            if (match) visibleCount++;
+        });
+
+        if (menuSearchQuery && visibleCount === 0) {
+            const emptyDiv = document.createElement('div');
+            emptyDiv.className = 'dp-search-empty';
+            emptyDiv.textContent = `No dishes matching "${menuSearchQuery}". Try another search or tap All.`;
+            grid.appendChild(emptyDiv);
+        }
+    }
+
+    const _baseRenderMenu = window.renderMenu;
+    if (typeof _baseRenderMenu === 'function') {
+        window.renderMenu = function (cat) {
+            ensureMenuSearchBar();
+            _baseRenderMenu(cat);
+            applyMenuSearchFilter();
+        };
+    }
+
+    // Stall "Now Ready at Counter" Board + Haptic Alert
+    const notifiedReadyKeys = new Set();
+    let trackerInitialized = false;
+
+    const _baseTracker = window.renderCustomerLiveTracker;
+    if (typeof _baseTracker === 'function') {
+        window.renderCustomerLiveTracker = function () {
+            _baseTracker();
+            const menuGrid = document.getElementById('menu-grid');
+            if (!menuGrid) return;
+
+            const esc = window.escHtml || (s => String(s || ''));
+            const readyStallOrders = orders
+                .filter(o => (o.status || '').toLowerCase() === 'ready' && (o.orderType === 'stall' || o.table === 'Counter'))
+                .slice(0, 8);
+
+            let board = document.getElementById('dp-now-serving-board');
+            if (!readyStallOrders.length || !isStallMode()) {
+                if (board) board.remove();
+            } else {
+                if (!board) {
+                    board = document.createElement('div');
+                    board.id = 'dp-now-serving-board';
+                    board.className = 'dp-now-serving';
+                    const anchor = document.getElementById('cust-live-tracker-wrap') || menuGrid;
+                    anchor.parentElement.insertBefore(board, anchor);
+                }
+                board.innerHTML = `
+                    <div class="dp-ns-head">
+                        <span class="dp-ns-dot"></span>
+                        <span>Now Ready at Counter</span>
+                    </div>
+                    <div class="dp-ns-chips">
+                        ${readyStallOrders.map(o => {
+                            const tok = o.tokenLabel || `#${String(o.id).padStart(2, '0')}`;
+                            const namePart = o.customerName ? ` · ${esc(o.customerName)}` : '';
+                            return `<span class="dp-ns-chip">🎫 ${tok}${namePart}</span>`;
+                        }).join('')}
+                    </div>
+                `;
+            }
+
+            const cid = getActiveId();
+            let myList = [];
+            try { myList = JSON.parse(localStorage.getItem(`dinepulse_cust_my_orders_${cid}`) || '[]'); } catch (e) {}
+
+            orders.forEach(o => {
+                if ((o.status || '').toLowerCase() !== 'ready') return;
+                const isMine = myList.some(entry => {
+                    if (typeof entry === 'string') return entry === String(o.id);
+                    if (!entry || typeof entry !== 'object') return false;
+                    if (entry.key && o._fbKey) return entry.key === o._fbKey;
+                    return entry.id === String(o.id) && (!entry.date || !o.date || entry.date === o.date);
+                });
+                const uniqueKey = o._fbKey || `${o.date || ''}_${o.id}`;
+                if (isMine && !notifiedReadyKeys.has(uniqueKey)) {
+                    notifiedReadyKeys.add(uniqueKey);
+                    if (trackerInitialized) {
+                        const tok = o.tokenLabel || `#${String(o.id).padStart(2, '0')}`;
+                        if (navigator.vibrate) navigator.vibrate([120, 60, 120]);
+                        window.showDpToast(`🔔 Token ${tok} READY! Counter par thi lai lo.`, 'ready');
+                    }
+                }
+            });
+            trackerInitialized = true;
+        };
+    }
+
+    // Live KOT Wait-Time Badges
+    function refreshKotWaitBadges() {
+        const grid = document.getElementById('owner-orders-grid');
+        if (!grid) return;
+        const cards = grid.querySelectorAll('.order-card');
+        if (!cards.length) return;
+
+        const filteredOrders = currentOrderFilter === 'All'
+            ? orders
+            : orders.filter(o => (o.status || '').toLowerCase() === currentOrderFilter.toLowerCase());
+
+        cards.forEach((card, idx) => {
+            const ord = filteredOrders[idx];
+            if (!ord || (ord.status || '').toLowerCase() === 'completed' || !ord.createdAt) return;
+            const meta = card.querySelector('.order-meta');
+            if (!meta) return;
+
+            const mins = Math.max(0, Math.floor((Date.now() - Number(ord.createdAt)) / 60000));
+            const cls = mins >= 10 ? 'wait-late' : mins >= 5 ? 'wait-warn' : 'wait-ok';
+            const label = mins < 1 ? 'Just now' : `${mins}m wait`;
+
+            let pill = meta.querySelector('.kot-wait-pill');
+            if (!pill) {
+                pill = document.createElement('span');
+                meta.appendChild(pill);
+            }
+            pill.className = `kot-wait-pill ${cls}`;
+            pill.textContent = `⏱ ${label}`;
+        });
+    }
+
+    const _baseRenderOwner = window.renderOwnerDashboard;
+    if (typeof _baseRenderOwner === 'function') {
+        window.renderOwnerDashboard = function (filterStatus) {
+            _baseRenderOwner(filterStatus);
+            refreshKotWaitBadges();
+        };
+    }
+    setInterval(refreshKotWaitBadges, 30000);
+
+    const _floatBar = document.getElementById('floating-cart-bar');
+    if (_floatBar && _floatBar.parentElement !== document.body) {
+        document.body.appendChild(_floatBar);
     }
 
     if (document.readyState === 'loading') {
