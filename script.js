@@ -1299,7 +1299,7 @@ window.deleteMenuItemFromEditor = function () {
         };
         localStorage.setItem(`dinepulse_pos_data_${cid}`, JSON.stringify(localPayload));
 
-        if (db && !isApplyingRemote) {
+       if (db && !isApplyingRemote && initialCloudLoaded) {
             db.ref(`tenants/${cid}`).update({
                 menuItems: menuItems,
                 settings: cpSettings,
@@ -4139,5 +4139,4 @@ window.deleteMenuItemFromEditor = function () {
         bootDinePlusSystem();
     }
 
-    window.savePosData();
 })();
