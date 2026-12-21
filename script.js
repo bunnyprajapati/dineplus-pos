@@ -1059,11 +1059,14 @@ window.deleteMenuItemFromEditor = function () {
     // Sanitize startup URL so clean root & ?admin=klyntra never auto-inject stale ?cafe=
     const urlParams = new URLSearchParams(window.location.search);
     const rawUrlCafe = (urlParams.get('cafe') || '').toLowerCase().trim();
-    if (urlParams.get('admin') === MASTER_ADMIN_KEY) {
-        sessionStorage.setItem('dp_klyntra_admin_session', '1');
-    } else if (!rawUrlCafe) {
-        sessionStorage.removeItem('dp_klyntra_admin_session');
+   if (urlParams.get('admin') === MASTER_ADMIN_KEY) {
+    sessionStorage.setItem('dp_klyntra_admin_session', '1');
+    if (!rawUrlCafe) {
+        sessionStorage.removeItem(SESSION_KEY);
     }
+} else if (!rawUrlCafe) {
+    sessionStorage.removeItem('dp_klyntra_admin_session');
+}
     localStorage.removeItem(SESSION_KEY);
 
     function isKlyntraAdmin() {
