@@ -1368,159 +1368,158 @@ window.deleteMenuItemFromEditor = function () {
         } catch (e) {}
     };
 
-    function attachTenantListener(cid) {
-        if (!db || !cid || getDeletedIds().includes(cid)) return;
-        if (activeTenantRef) activeTenantRef.off();
+   function attachTenantListener(cid) {
+    if (!db || !cid || getDeletedIds().includes(cid)) return;
+    if (activeTenantRef) activeTenantRef.off();
 
-        initialCloudLoaded = false;
-        activeTenantRef = db.ref(`tenants/${cid}`);
+    initialCloudLoaded = false;
+    activeTenantRef = db.ref(`tenants/${cid}`);
 
-        activeTenantRef.on('value', snap => {
-            const data = snap.val();
-            if (!data) {
+    activeTenantRef.on('value', snap => {
+        const data = snap.val();
+        if (!data) {
             initialCloudLoaded = true;
             return;
-            }
-
-            isApplyingRemote = true;
-            try {
-                // 1. Settings
-                if (data.settings) {
-                    cpSettings = Object.assign({}, defaultCpSettings, cpSettings, data.settings);
-                    localStorage.setItem(`dinepulse_cp_settings_${cid}`, JSON.stringify(cpSettings));
-                }
-
-                // 2. Daily Shift Rollover check
-                const todayStr = getTodayISO(0);
-                const storedDate = data.businessDate || localStorage.getItem(`dinepulse_biz_date_${cid}`) || '';
-                const remoteOrders = normalizeOrdersFromFirebase(data.orders);
-
-                if (storedDate && storedDate !== todayStr && remoteOrders.length > 0 && !isQrCustomerMode) {
-                    // Archive previous day's orders to monthly archive and start fresh day
-                    const prevArchive = JSON.parse(localStorage.getItem(`dinepulse_sales_archive_${cid}`) || '[]');
-                    const filteredArc = prevArchive.filter(x => x.date !== storedDate);
-                    remoteOrders.forEach(o => {
-                        filteredArc.push({
-                            uid: `${storedDate}_${o.id}`,
-                            date: storedDate,
-                            month: storedDate.slice(0, 7),
-                            orderId: o.id,
-                            time: o.time || '',
-                            table: o.table || 'Table 1',
-                            items: o.items || [],
-                            total: Number(o.total) || 0,
-                            paymentMode: o.paymentMethod || 'Cash',
-                            status: o.status || 'Pending'
-                        });
-                    });
-                    localStorage.setItem(`dinepulse_sales_archive_${cid}`, JSON.stringify(filteredArc));
-                    localStorage.setItem(`dinepulse_biz_date_${cid}`, todayStr);
-                    orders.length = 0;
-                    orderCounter = 1;
-                    db.ref(`tenants/${cid}`).update({
-                        orders: [],
-                        orderCounter: 1,
-                        businessDate: todayStr,
-                        salesArchive: filteredArc
-                    }).catch(() => {});
-                } else {
-                    const prevMaxId = orders.reduce((m, o) => Math.max(m, Number(o.id) || 0), 0);
-                    const newMaxId = remoteOrders.reduce((m, o) => Math.max(m, Number(o.id) || 0), 0);
-
-                    orders.length = 0;
-                    remoteOrders.forEach(o => orders.push(o));
-                    orderCounter = data.orderCounter || (newMaxId + 1);
-                    localStorage.setItem(`dinepulse_biz_date_${cid}`, todayStr);
-
-                    // Ring bell & show alert ONLY on Owner's device when a new order arrives!
-                    if (initialCloudLoaded && newMaxId > prevMaxId && !isQrCustomerMode && currentViewRole === 'owner') {
-                        const newest = orders.find(o => Number(o.id) === newMaxId);
-                        playOrderChime();
-                        if (newest) {
-                            const toastLabel = newest.customerName
-                                ? `New Token ${newest.tokenLabel} • ${newest.customerName} (₹${newest.total})`
-                                : `New Order #${newest.id} • ${newest.table || 'Table 1'} (₹${newest.total})`;
-                            showOwnerToast(toastLabel);
-                        }
-                    }
-                }
-
-                // 3. Menu Items & Stock
-                if (Array.isArray(data.menuItems) && data.menuItems.length > 0) {
-                    menuItems.length = 0;
-                    data.menuItems.forEach(it => menuItems.push(it));
-                }
-
-               // 4. Expenses & Raw Materials (empty/deleted Firebase node pan clean reset thay)
-                expensesList = data.expenses
-                    ? (Array.isArray(data.expenses) ? data.expenses.filter(Boolean) : Object.values(data.expenses).filter(Boolean))
-                    : [];
-                localStorage.setItem(`dinepulse_expenses_${cid}`, JSON.stringify(expensesList));
-
-                rawMaterialsList = data.rawMaterials
-                    ? (Array.isArray(data.rawMaterials) ? data.rawMaterials.filter(Boolean) : Object.values(data.rawMaterials).filter(Boolean))
-                    : [];
-                localStorage.setItem(`dinepulse_raw_${cid}`, JSON.stringify(rawMaterialsList));
-
-                // 5. Subscription Check
-                if (data.subscription) {
-                    evaluateSubscription(cid, data.subscription);
-                }
-
-                // Re-render active UI
-                applyOutletBrandingAndMode();
-                renderMenu(currentCategory);
-                window.renderInventory();
-                window.renderOwnerDashboard();
-                if (typeof window.renderExpensesView === 'function') window.renderExpensesView();
-
-                initialCloudLoaded = true;
-            } finally {
-                isApplyingRemote = false;
-            }
-        });
-    }
-
-    function loadTenantState(cid) {
-        const accounts = getCafeAccounts();
-        const acc = accounts[cid] || defaultAccounts['dinepluspos'];
-
-        let savedSet = {};
-        try { savedSet = JSON.parse(localStorage.getItem(`dinepulse_cp_settings_${cid}`) || '{}') || {}; } catch (e) {}
-        cpSettings = Object.assign({}, defaultCpSettings, {
-            cafeName: acc.cafeName || cid,
-            address: acc.address || 'Ajarpura, Anand',
-            phone: acc.phone || ''
-        }, savedSet);
-
-        let savedData = null;
-        try { savedData = JSON.parse(localStorage.getItem(`dinepulse_pos_data_${cid}`) || 'null'); } catch (e) {}
-
-        orders.length = 0;
-        if (savedData && Array.isArray(savedData.orders)) {
-            savedData.orders.forEach(o => orders.push(o));
-            orderCounter = savedData.orderCounter || (orders.length + 1);
-        } else {
-            orderCounter = 1;
         }
 
-        menuItems.length = 0;
-        const sourceMenu = (savedData && Array.isArray(savedData.savedMenu) && savedData.savedMenu.length > 0)
-            ? savedData.savedMenu
-            : defaultMenuSeed;
-        sourceMenu.forEach(item => menuItems.push(Object.assign({}, item)));
+        isApplyingRemote = true;
+        try {
+            // 1. Settings
+            if (data.settings) {
+                cpSettings = Object.assign({}, defaultCpSettings, data.settings);
+                localStorage.setItem(`dinepulse_cp_settings_${cid}`, JSON.stringify(cpSettings));
+            }
 
-        try { expensesList = JSON.parse(localStorage.getItem(`dinepulse_expenses_${cid}`) || '[]') || []; } catch (e) { expensesList = []; }
-        try { rawMaterialsList = JSON.parse(localStorage.getItem(`dinepulse_raw_${cid}`) || '[]') || []; } catch (e) { rawMaterialsList = []; }
+            // 2. Daily Shift Rollover check
+            const todayStr = getTodayISO(0);
+            const storedDate = data.businessDate || localStorage.getItem(`dinepulse_biz_date_${cid}`) || '';
+            const remoteOrders = normalizeOrdersFromFirebase(data.orders);
 
-        cart = {};
-        updateFloatingCart();
-        applyOutletBrandingAndMode();
-        renderMenu('All');
-        window.renderInventory();
-        window.renderOwnerDashboard('All');
-        attachTenantListener(cid);
+            if (storedDate && storedDate !== todayStr && remoteOrders.length > 0 && !isQrCustomerMode) {
+                const prevArchive = JSON.parse(localStorage.getItem(`dinepulse_sales_archive_${cid}`) || '[]');
+                const filteredArc = prevArchive.filter(x => x.date !== storedDate);
+                remoteOrders.forEach(o => {
+                    filteredArc.push({
+                        uid: `${storedDate}_${o.id}`,
+                        date: storedDate,
+                        month: storedDate.slice(0, 7),
+                        orderId: o.id,
+                        time: o.time || '',
+                        table: o.table || 'Table 1',
+                        items: o.items || [],
+                        total: Number(o.total) || 0,
+                        paymentMode: o.paymentMethod || 'Cash',
+                        status: o.status || 'Pending'
+                    });
+                });
+                localStorage.setItem(`dinepulse_sales_archive_${cid}`, JSON.stringify(filteredArc));
+                localStorage.setItem(`dinepulse_biz_date_${cid}`, todayStr);
+                orders.length = 0;
+                orderCounter = 1;
+                db.ref(`tenants/${cid}`).update({
+                    orders: [],
+                    orderCounter: 1,
+                    businessDate: todayStr,
+                    salesArchive: filteredArc
+                }).catch(() => {});
+            } else {
+                const prevMaxId = orders.reduce((m, o) => Math.max(m, Number(o.id) || 0), 0);
+                const newMaxId = remoteOrders.reduce((m, o) => Math.max(m, Number(o.id) || 0), 0);
+
+                orders.length = 0;
+                remoteOrders.forEach(o => orders.push(o));
+                orderCounter = data.orderCounter || (newMaxId + 1);
+                localStorage.setItem(`dinepulse_biz_date_${cid}`, todayStr);
+
+                if (initialCloudLoaded && newMaxId > prevMaxId && !isQrCustomerMode && currentViewRole === 'owner') {
+                    const newest = orders.find(o => Number(o.id) === newMaxId);
+                    playOrderChime();
+                    if (newest) {
+                        const toastLabel = newest.customerName
+                            ? `New Token ${newest.tokenLabel} • ${newest.customerName} (₹${newest.total})`
+                            : `New Order #${newest.id} • ${newest.table || 'Table 1'} (₹${newest.total})`;
+                        showOwnerToast(toastLabel);
+                    }
+                }
+            }
+
+            // 3. Menu Items & Stock
+            if (Array.isArray(data.menuItems) && data.menuItems.length > 0) {
+                menuItems.length = 0;
+                data.menuItems.forEach(it => menuItems.push(it));
+            }
+
+            // 4. Expenses & Raw Materials
+            expensesList = data.expenses
+                ? (Array.isArray(data.expenses) ? data.expenses.filter(Boolean) : Object.values(data.expenses).filter(Boolean))
+                : [];
+            localStorage.setItem(`dinepulse_expenses_${cid}`, JSON.stringify(expensesList));
+
+            rawMaterialsList = data.rawMaterials
+                ? (Array.isArray(data.rawMaterials) ? data.rawMaterials.filter(Boolean) : Object.values(data.rawMaterials).filter(Boolean))
+                : [];
+            localStorage.setItem(`dinepulse_raw_${cid}`, JSON.stringify(rawMaterialsList));
+
+            // 5. Subscription Check
+            if (data.subscription) {
+                evaluateSubscription(cid, data.subscription);
+            }
+
+            // Re-render active UI
+            applyOutletBrandingAndMode();
+            renderMenu(currentCategory);
+            window.renderInventory();
+            window.renderOwnerDashboard();
+            if (typeof window.renderExpensesView === 'function') window.renderExpensesView();
+
+            initialCloudLoaded = true;
+        } finally {
+            isApplyingRemote = false;
+        }
+    });
+}
+
+   function loadTenantState(cid) {
+    const accounts = getCafeAccounts();
+    const acc = accounts[cid] || defaultAccounts['dinepluspos'];
+
+    let savedSet = {};
+    try { savedSet = JSON.parse(localStorage.getItem(`dinepulse_cp_settings_${cid}`) || '{}') || {}; } catch (e) {}
+
+    cpSettings = Object.assign({}, defaultCpSettings, {
+        cafeName: acc.cafeName || cid,
+        address: acc.address || 'Ajarpura, Anand',
+        phone: acc.phone || '',
+        shopMode: savedSet.shopMode || defaultCpSettings.shopMode
+    }, savedSet);
+
+    // Pehla local data load kar, pan default settings cloud par push NA kar
+    let savedData = null;
+    try { savedData = JSON.parse(localStorage.getItem(`dinepulse_pos_data_${cid}`) || 'null'); } catch (e) {}
+
+    orders.length = 0;
+    if (savedData && Array.isArray(savedData.orders)) {
+        savedData.orders.forEach(o => orders.push(o));
+        orderCounter = savedData.orderCounter || (orders.length + 1);
+    } else {
+        orderCounter = 1;
     }
+
+    menuItems.length = 0;
+    const sourceMenu = (savedData && Array.isArray(savedData.savedMenu) && savedData.savedMenu.length > 0)
+        ? savedData.savedMenu
+        : defaultMenuSeed;
+    sourceMenu.forEach(item => menuItems.push(Object.assign({}, item)));
+
+    try { expensesList = JSON.parse(localStorage.getItem(`dinepulse_expenses_${cid}`) || '[]') || []; } catch (e) { expensesList = []; }
+    try { rawMaterialsList = JSON.parse(localStorage.getItem(`dinepulse_raw_${cid}`) || '[]') || []; } catch (e) { rawMaterialsList = []; }
+
+    cart = {};
+    updateFloatingCart();
+
+    // Cloud listener ne priority aap — Firebase mathi je mode hoy e j final apply thase
+    attachTenantListener(cid);
+}
 
     // --- Unified Order Placement (Customer QR Silent + Owner Live Sync) ---
    let isPlacingOrder = false;
@@ -1714,7 +1713,7 @@ window.deleteMenuItemFromEditor = function () {
     function applyOutletBrandingAndMode() {
         const cid = getActiveId();
         const isDemo = isMainDemo(cid);
-        const isStall = isStallMode();
+        const isStall = cpSettings.shopMode === 'counter' || qrModeParam === 'stall' || String(qrTableParam || '').toLowerCase() === 'counter';
         
 
         // 1. Keep URL clean (never auto-inject deleted or default IDs)
@@ -1729,7 +1728,7 @@ window.deleteMenuItemFromEditor = function () {
         // 2. Top-Left Navbar Brand (DinePlus POS for main demo; Client Logo + Name for client outlets)
         const nav = document.querySelector('nav.navbar, header');
         if (nav && !isDemo) {
-            const brandBox = nav.querySelector('.logo, .brand') || Array.from(nav.querySelectorAll('a, div')).find(el => {
+            const brandBox = nav.querySelector('.dp-brand-wrap, .logo, .brand') || Array.from(nav.querySelectorAll('a, div')).find(el => {
                 const r = el.getBoundingClientRect();
                 return r.left >= 0 && r.left < 200 && r.width > 50 && r.width < 320 && el.querySelector('img, svg, i');
             });
