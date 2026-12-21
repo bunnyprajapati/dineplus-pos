@@ -4560,3 +4560,38 @@ body .auth-brand p {
         height: 56px !important;
     }
 }
+
+/* Print ONLY the QR Tent Card — 1 clean single page */
+@media print {
+    body * {
+        visibility: hidden !important;
+    }
+    #qr-modal,
+    #qr-modal .qr-tent-card,
+    #qr-modal .qr-tent-card * {
+        visibility: visible !important;
+    }
+    #qr-modal {
+        position: fixed !important;
+        inset: 0 !important;
+        background: #ffffff !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        padding: 0 !important;
+    }
+    #qr-modal .modal-header,
+    #qr-modal .qr-actions,
+    #qr-modal .close-modal-btn {
+        display: none !important;
+    }
+    #qr-modal .modal-box {
+        box-shadow: none !important;
+        border: none !important;
+        max-width: 340px !important;
+    }
+    #qr-modal .qr-tent-card {
+        margin: 0 !important;
+        page-break-inside: avoid !important;
+    }
+}   

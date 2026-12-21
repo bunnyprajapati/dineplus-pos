@@ -726,6 +726,12 @@ window.renderInventory = function () {
     if (document.getElementById('inv-in-stock')) document.getElementById('inv-in-stock').textContent = inStockCount;
     if (document.getElementById('inv-low-stock')) document.getElementById('inv-low-stock').textContent = lowOrOutCount;
 
+    const dl = document.getElementById('dynamic-cat-list');
+    if (dl) {
+        const cats = [...new Set(menuItems.map(m => String(m.category || '').trim()).filter(Boolean))];
+        dl.innerHTML = cats.map(c => `<option value="${c}">`).join('');
+    }
+
     tbody.innerHTML = menuItems.map(item => {
         let badgeHTML = '';
         if (item.stock === 0) {
@@ -956,7 +962,7 @@ window.saveItemEditorForm = function (e) {
             originalPrice: mrp > price ? mrp : 0,
             stock: stock,
             desc: desc || 'Special cafe combo offer',
-            icon: 'icon'
+            icon: icon
         });
     }
 
@@ -1372,9 +1378,8 @@ window.deleteMenuItemFromEditor = function () {
         activeTenantRef.on('value', snap => {
             const data = snap.val();
             if (!data) {
-                initialCloudLoaded = true;
-                window.savePosData();
-                return;
+            initialCloudLoaded = true;
+            return;
             }
 
             isApplyingRemote = true;
@@ -3699,6 +3704,18 @@ window.deleteMenuItemFromEditor = function () {
             } catch (err) {}
         }
 
+        if ((!accounts[id] || accounts[id].password !== pass) && db) {
+    try {
+        const [accSnap, cafeSnap] = await Promise.all([
+            db.ref(`cafeAccounts/${id}`).once('value'),
+            db.ref(`cafes/${id}`).once('value')
+        ]);
+        if (accSnap.exists()) accounts[id] = accSnap.val();
+        else if (cafeSnap.exists()) accounts[id] = cafeSnap.val();
+        if (accounts[id]) localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
+    } catch (err) {}
+}
+
         if (!accounts[id] || accounts[id].password !== pass) {
             triggerError('Invalid Cafe ID or Password! Access Denied.');
             return;
@@ -3706,6 +3723,7 @@ window.deleteMenuItemFromEditor = function () {
 
         activeCafeId = id;
         sessionStorage.setItem(SESSION_KEY, id);
+        localStorage.removeItem(`dinepulse_cp_settings_${id}`);
         loadTenantState(id);
 
         // Play Welcome Unlock Transition before dissolving into POS Dashboard
@@ -4121,4 +4139,6 @@ window.deleteMenuItemFromEditor = function () {
     } else {
         bootDinePlusSystem();
     }
+
+    window.savePosData();
 })();

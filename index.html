@@ -191,12 +191,8 @@
                 <h4>Add New Menu Item</h4>
                 <div class="add-item-grid">
                     <input type="text" id="new-item-name" placeholder="Item Name (e.g. Brownie Shake)">
-                    <select id="new-item-cat">
-                        <option value="Coffee & Shakes">Coffee & Shakes</option>
-                        <option value="Sandwiches & Fries">Sandwiches & Fries</option>
-                        <option value="Pizza">Pizza</option>
-                        <option value="Desserts">Desserts</option>
-                    </select>
+                        <input list="dynamic-cat-list" id="new-item-cat" placeholder="Category (e.g. Vadapav, Dabeli)">
+                        <datalist id="dynamic-cat-list"></datalist>
                     <input type="number" id="new-item-price" placeholder="Price (₹)">
                     <input type="number" id="new-item-stock" placeholder="Stock Qty (e.g. 20)">
                     <button type="button" class="save-item-btn" onclick="addNewMenuItem()">Save Item</button>
