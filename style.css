@@ -4503,3 +4503,60 @@ body.dp-cart-open .dp-hq-fab {
 @media (max-width: 600px) {
     .dp-hq-mini-kbd { display: none; }
 }
+
+/* White pill hatavi de — dark emerald navbar par Plus ane POS crisp dekhase */
+.dp-nav-logo-pill {
+    background: transparent !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    gap: 8px;
+}
+
+/* Dark brown D+ icon dark navbar par sharp dekhay ena mate patli border */
+.dp-nav-logo-pill img {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    border: 1.5px solid rgba(255, 255, 255, 0.24);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+    object-fit: cover;
+}
+
+/* Clean D+ Icon on Login Card (No orange box) */
+body .auth-brand .dp-login-icon,
+body .auth-brand img.auth-brand-icon {
+    display: block !important;
+    width: 64px !important;
+    height: 64px !important;
+    margin: 0 auto 12px !important;
+    padding: 0 !important;
+    background: transparent !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    object-fit: contain !important;
+    filter: drop-shadow(0 8px 18px rgba(27, 17, 12, 0.22));
+    animation: dpIconFloat 3.4s ease-in-out infinite;
+}
+
+body .auth-brand h2 {
+    margin: 0 0 4px !important;
+    font-size: 1.38rem !important;
+    font-weight: 800 !important;
+    color: #0b1f1c !important;
+    letter-spacing: -0.3px;
+}
+
+body .auth-brand p {
+    margin: 0 !important;
+    font-size: 0.82rem !important;
+    color: #536b66 !important;
+}
+
+@media (max-width: 600px) {
+    body .auth-brand .dp-login-icon,
+    body .auth-brand img.auth-brand-icon {
+        width: 56px !important;
+        height: 56px !important;
+    }
+}

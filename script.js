@@ -3561,10 +3561,10 @@ window.deleteMenuItemFromEditor = function () {
 
             <div class="auth-card" id="dp-auth-card">
                 <div class="auth-brand">
-                    <div class="auth-brand-icon"><i class="fa-solid fa-cash-register"></i></div>
-                    <h2 style="margin:0; font-size:1.4rem;">DinePlus POS</h2>
-                    <p style="margin:4px 0 0; font-size:0.82rem; color:#536b66;">Authorized Outlet Login Portal</p>
-                </div>
+    <img src="./accest/dineplus-icon.svg?v=2" alt="DinePlus POS" class="auth-brand-icon dp-login-icon">
+    <h2>DinePlus POS</h2>
+    <p>Authorized Outlet Login Portal</p>
+</div>
 
                 <div id="auth-error-box" class="auth-error"></div>
 
@@ -3780,7 +3780,7 @@ window.deleteMenuItemFromEditor = function () {
         // Mount Klyntra Master Control Crown Icon if ?admin=klyntra
         // Corner floating crown completely removed — clean triggers only (Admin session)
         document.getElementById('dp-klyntra-corner-btn')?.remove();
-        if (isKlyntraAdmin() && !window._dpHqKeysBound) {
+        if (new URLSearchParams(window.location.search).get('admin') === MASTER_ADMIN_KEY && !window._dpHqKeysBound) {
             window._dpHqKeysBound = true;
             window.openKlyntraHQ = () => openKlyntraSuperModal('active');
 
