@@ -988,7 +988,7 @@ window.deleteMenuItemFromEditor = function () {
     const MASTER_ADMIN_KEY = 'klyntra';
     const SUPPORT_PHONE = '919737903340';
     const DAY_MS = 24 * 60 * 60 * 1000;
-    const REAL_PNG_ICON = 'accest/dineplus-app-icon.png';
+    const REAL_PNG_ICON = './accest/dineplus-icon-192.png?v=2';
 
     // Register Service Worker for standalone Home Screen icon
     if ('serviceWorker' in navigator) {
