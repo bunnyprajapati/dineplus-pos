@@ -2769,7 +2769,10 @@ window.deleteMenuItemFromEditor = function () {
     }
 
     window.clearCafeLogo = function () {
-        cpSettings.cafeLogo = '';
+        const cid = getActiveId();
+        cpSettings.cafeLogo = base64Logo; // (tara existing code ma je value aave e)
+        localStorage.setItem(`dinepulse_logo_${cid}`, base64Logo);
+        if (db) db.ref(`tenants/${cid}/cpSettings/cafeLogo`).set(base64Logo);
         window.savePosData();
         applyOutletBrandingAndMode();
         renderOwnerDropdown();
@@ -2856,67 +2859,68 @@ window.deleteMenuItemFromEditor = function () {
     };
 
     window.resetDashboard = async function () {
-        const cid = getActiveId();
-        const isDemo = isMainDemo(cid);
-        const label = isDemo
-            ? 'all DEMO orders, revenue, expenses & tokens'
-            : `ALL data (orders, revenue, expenses, menu & tokens) for "${cid}"`;
-        if (!confirm(`Reset ${label}?\n\nRevenue ₹0 ane Token #01 thi fresh start thase.`)) return;
+    const cid = getActiveId();
+    const isDemo = isMainDemo(cid);
+    const label = isDemo
+        ? 'all DEMO orders, revenue, expenses & tokens'
+        : `orders, revenue, expenses & tokens for "${cid}" (Menu & Logo safe rehse)`;
+    if (!confirm(`Reset ${label}?\n\nRevenue ₹0 ane Token #01 thi fresh start thase.`)) return;
 
-        const todayStr = getTodayISO(0);
-        isApplyingRemote = true;
-        try {
-            orders.length = 0;
-            orderCounter = 1;
-            cart = {};
-            expensesList = [];
-            rawMaterialsList = [];
-            menuItems.length = 0;
-            defaultMenuSeed.forEach(item => menuItems.push(Object.assign({}, item)));
-            isPosActive = true;
+    const todayStr = getTodayISO(0);
+    isApplyingRemote = true;
+    try {
+        orders.length = 0;
+        orderCounter = 1;
+        cart = {};
+        expensesList = [];
+        rawMaterialsList = [];
+        // menuItems touch nathi karya — Menu safe rehse!
+        isPosActive = true;
 
-            localStorage.setItem(`dinepulse_biz_date_${cid}`, todayStr);
-            localStorage.setItem(`dinepulse_pos_data_${cid}`, JSON.stringify({
-                orders: [],
+        const existingPosData = JSON.parse(localStorage.getItem(`dinepulse_pos_data_${cid}`) || '{}');
+        localStorage.setItem(`dinepulse_biz_date_${cid}`, todayStr);
+        localStorage.setItem(`dinepulse_pos_data_${cid}`, JSON.stringify({
+            ...existingPosData,
+            orders: [],
+            orderCounter: 1,
+            savedMenu: menuItems, // Existing menu as-is keep kar
+            stockMap: menuItems.reduce((acc, item) => { acc[item.id] = item.stock; return acc; }, {})
+        }));
+        localStorage.setItem(`dinepulse_expenses_${cid}`, '[]');
+        localStorage.setItem(`dinepulse_raw_${cid}`, '[]');
+        localStorage.removeItem(`dinepulse_sales_archive_${cid}`);
+        localStorage.removeItem(`dinepulse_cust_my_orders_${cid}`);
+
+        if (db) {
+            await db.ref(`tenants/${cid}`).update({
+                orders: null,
                 orderCounter: 1,
-                savedMenu: menuItems,
-                stockMap: menuItems.reduce((acc, item) => { acc[item.id] = item.stock; return acc; }, {})
-            }));
-            localStorage.setItem(`dinepulse_expenses_${cid}`, '[]');
-            localStorage.setItem(`dinepulse_raw_${cid}`, '[]');
-            localStorage.removeItem(`dinepulse_sales_archive_${cid}`);
-            localStorage.removeItem(`dinepulse_cust_my_orders_${cid}`);
-
-            if (db) {
-                await db.ref(`tenants/${cid}`).update({
-                    orders: null,
-                    orderCounter: 1,
-                    menuItems: menuItems,
-                    expenses: null,
-                    rawMaterials: null,
-                    salesArchive: null,
-                    tokenCounters: null,
-                    businessDate: todayStr,
-                    updatedAt: Date.now()
-                });
-                await db.ref(`tenants/${cid}/tokenCounters/${todayStr}`).set(0);
-            }
-        } catch (err) {
-            console.error('[DinePlus] Reset error:', err);
-            alert('Reset cloud sync ma error aavyo! Internet check karine fari try karo.');
-            return;
-        } finally {
-            isApplyingRemote = false;
+                // menuItems remove karyu — Firebase ma menu safe rehse!
+                expenses: null,
+                rawMaterials: null,
+                salesArchive: null,
+                tokenCounters: null,
+                businessDate: todayStr,
+                updatedAt: Date.now()
+            });
+            await db.ref(`tenants/${cid}/tokenCounters/${todayStr}`).set(0);
         }
+    } catch (err) {
+        console.error('[DinePlus] Reset error:', err);
+        alert('Reset cloud sync ma error aavyo! Internet check karine fari try karo.');
+        return;
+    } finally {
+        isApplyingRemote = false;
+    }
 
-        updateFloatingCart();
-        renderMenu('All');
-        window.renderInventory();
-        window.renderOwnerDashboard('All');
-        if (typeof window.renderExpensesView === 'function') window.renderExpensesView();
-        if (typeof window.renderCustomerLiveTracker === 'function') window.renderCustomerLiveTracker();
-        alert('Store Data Reset Done! ₹0 Revenue ane Token #01 thi ready che.');
-    };
+    updateFloatingCart();
+    renderMenu('All');
+    window.renderInventory();
+    window.renderOwnerDashboard('All');
+    if (typeof window.renderExpensesView === 'function') window.renderExpensesView();
+    if (typeof window.renderCustomerLiveTracker === 'function') window.renderCustomerLiveTracker();
+    alert('Sales & Orders Reset Done! ₹0 Revenue ane Token #01 thi ready che. Menu & Logo safe che.');
+};
 
     window.openAppIconGuideModal = function () {
         if (document.getElementById('dp-app-icon-modal')) return;
@@ -4136,10 +4140,32 @@ window.deleteMenuItemFromEditor = function () {
         document.body.appendChild(_floatBar);
     }
 
+    async function loadSavedLogo() {
+    const cid = getActiveId();
+    let savedLogo = localStorage.getItem(`dinepulse_logo_${cid}`);
+
+    if (!savedLogo && db) {
+        const snap = await db.ref(`tenants/${cid}/cpSettings/cafeLogo`).once('value');
+        savedLogo = snap.val();
+        if (savedLogo) localStorage.setItem(`dinepulse_logo_${cid}`, savedLogo);
+    }
+
+    if (savedLogo) {
+        cpSettings.cafeLogo = savedLogo;
+        applyOutletBrandingAndMode();
+        renderOwnerDropdown();
+    }
+    }
+
     if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', bootDinePlusSystem);
-    } else {
+    document.addEventListener('DOMContentLoaded', () => {
         bootDinePlusSystem();
+        loadSavedLogo();
+        });
+    }
+    else {
+    bootDinePlusSystem();
+    loadSavedLogo();
     }
 
 })();
